@@ -55,7 +55,7 @@ First find `<bin>`, the nearest `node_modules/.bin/drizzle-kit` from the config'
 
 Find the nearest lockfile from the generate directory up to the repo root. From that lockfile's directory, with stdin from `/dev/null` and a ten-minute limit, run the install that refuses to change it: `pnpm install --frozen-lockfile` for `pnpm-lock.yaml`, `bun install --frozen-lockfile` for `bun.lock` or `bun.lockb`, `yarn install --immutable` for `yarn.lock` (`yarn install --frozen-lockfile` when `yarn --version`, run from that directory, starts with `1.`), and `npm ci` for `package-lock.json`. These install only the versions the lockfile already pins.
 
-The install also runs lifecycle scripts. Before it runs, read `preinstall`, `install`, `postinstall`, `preprepare`, `prepare`, and `postprepare` in the lockfile directory's `package.json` and in every workspace package's. List the workspace packages from that `package.json`'s `workspaces` field and, for pnpm, the `packages` list in `pnpm-workspace.yaml`, expanding each glob, applying `!` exclusions, and skipping `node_modules`. Follow every script a hook calls by name and every repo file it runs, to any depth. Record `git status --porcelain` just before the install.
+The install also runs lifecycle scripts. Before it runs, read `preinstall`, `install`, `postinstall`, `preprepare`, `prepare`, and `postprepare` in the lockfile directory's `package.json` and in every workspace package's. List the workspace packages from that `package.json`'s `workspaces` field and, for pnpm, the `packages` list in `pnpm-workspace.yaml`, expanding each glob, applying `!` exclusions, and skipping `node_modules`. Follow every script a hook calls by name and every repo file it runs, to any depth. Record `git status --porcelain` and `git diff HEAD` just before the install. The diff catches a rewrite of a file step 3 already changed, which leaves its status line the same.
 
 Stop and show the user what you found, and fetch no package manager through `corepack` or a global install, when:
 
@@ -63,7 +63,7 @@ Stop and show the user what you found, and fetch no package manager through `cor
 - a hook leads to any drizzle-kit invocation other than `generate`, a bare `drizzle-kit` included
 - the lockfile's package manager is not installed
 - the install fails, waits on a prompt, or hits the ten-minute limit
-- `git status --porcelain` afterward differs from the output recorded before the install
+- `git status --porcelain` or `git diff HEAD` afterward differs from the output recorded before the install
 - `<bin>` is still missing
 
 Take the generate script step 1 recorded for this config, if any. Run that script through the project's package manager only when all three hold. It runs nothing but `drizzle-kit generate`. It targets this config, through a `--config` that resolves to it or, with no `--config`, because this config is the first of `drizzle.config.ts`, `.js`, and `.json` in the generate directory, the only names drizzle-kit reads without one. Its `package.json` has no `pre<script>` or `post<script>` entry for it, since npm runs those hooks with the script. Otherwise run `<bin> generate --config <absolute config path>` from the generate directory. Never use `npx`, `bunx`, or `npm exec`, since they fetch packages the lockfile does not pin.
