@@ -64,7 +64,7 @@ Stop and show the user what you found, and fetch no package manager through `cor
 - the lockfile's package manager is not installed
 - the install fails, waits on a prompt, or hits the ten-minute limit
 - `git status --porcelain` or `git diff HEAD` afterward differs from the output recorded before the install
-- `<bin>` is still missing
+- `<bin>` is still missing and no generate script qualifies for the script route below
 
 Take the generate script step 1 recorded for this config, if any. Run that script through the project's package manager only when all three hold. It runs nothing but `drizzle-kit generate`. It targets this config, through a `--config` that resolves to it or, with no `--config`, because this config is the first of `drizzle.config.ts`, `.js`, and `.json` in the generate directory, the only names drizzle-kit reads without one. Its `package.json` has no `pre<script>` or `post<script>` entry for it, since npm runs those hooks with the script. Otherwise run `<bin> generate --config <absolute config path>` from the generate directory. Never use `npx`, `bunx`, or `npm exec`, since they fetch packages the lockfile does not pin.
 
