@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import itertools
 import json
 import os
 import re
@@ -10,6 +11,10 @@ MAX_NESTING = 8
 MAX_COMMAND_LENGTH = 64 * 1024
 MAX_PATH_LENGTH = 4096
 FUNCTION_BODY_WINDOW = 256
+MAX_WRAPPERS = 32
+MAX_DIRECTORY_CANDIDATES = 8
+MAX_SEGMENT_ANALYSES = 40_000
+MAX_PARSED_CHARACTERS = 4 * MAX_COMMAND_LENGTH
 EXTRA_PROTECTED_VARIABLE = "SAFETY_HOOK_PROTECTED_DIRS"
 
 HOME = os.path.normpath(os.path.expanduser("~"))
@@ -64,17 +69,18 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CHMOD_MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*)$")
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
 SQL_DESTRUCTIVE_STATEMENT = re.compile(
-    r"(?:^|\b(?:begin|then|else|loop|do)\s+)(?:drop\s+(?:database|schema|table|owned)\b|truncate\b)",
+    r"(?:^|\b(?:begin|then|else|loop|do)\s+|\bexecute\s+(?:E?'\s*|\$\w*\$\s*)?)(?:drop\s+(?:database|schema|table|owned)\b|truncate\b)",
     re.IGNORECASE | re.MULTILINE,
 )
 SQL_DELETE = re.compile(r"\bdelete\s+from\b", re.IGNORECASE)
 SQL_REAL_WHERE = re.compile(r"\bwhere\b(?!\s+(?:1\s*=\s*1|true)\b)", re.IGNORECASE)
+SQL_QUOTED = re.compile(r"'[^']*(?:''[^']*)*'|\"[^\"]*\"|`[^`]*`")
 DATASTORE_WIPE = re.compile(
     r"\bdropDatabase\s*\(|\bflush(?:all|db)\b|\.drop\s*\(\s*\)|\bdeleteMany\s*\(\s*\{\s*\}\s*\)", re.IGNORECASE
 )
 SECRET_FILE = re.compile(
-    r"(^|[\s/'\"=@<:])([\w-]*\.env(\.[\w-]+)*|(\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.config/gh)/[\w./-]+|id_(rsa|ed25519|ecdsa|dsa)|[\w.-]*\.pem|[\w.-]*\.key|\.netrc|\.npmrc"
-    r"|\.pgpass|\.git-credentials|credentials(\.json)?)(?=$|[\s'\")`;|&])",
+    r"(^|[\s/'\"=@<:])([\w-]*\.env(\.[\w-]+)*|(\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.config/gh)(/[\w./-]*)?|id_(rsa|ed25519|ecdsa|dsa)|[\w.-]*\.pem|[\w.-]*\.key|\.netrc|\.npmrc"
+    r"|\.pgpass|\.git-credentials|credentials(\.json)?)(?=$|[\s'\")`;|&*?\[])",
     re.IGNORECASE,
 )
 FUNCTION_DEFINITION = re.compile(
@@ -82,10 +88,13 @@ FUNCTION_DEFINITION = re.compile(
 )
 WHILE_TRUE = re.compile(r"\bwhile\s+(?:true|:)\s*;?\s*do\b")
 LOOP_KEYWORD = re.compile(r"(?:^|[;\n&|({])\s*(done|do)(?![\w-])")
-QUOTE_OR_COMMENT = re.compile(r"'[^']*'|\"[^\"]*\"|(?:^|(?<=\s))#[^\n]*", re.MULTILINE)
+QUOTE_OR_COMMENT = re.compile(
+    r"\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?:^|(?<=\s))#[^\n]*", re.MULTILINE
+)
 BACKGROUND_AMPERSAND = re.compile(r"(?<![&<>|])&(?![&>])")
 TRAILING_AMPERSAND = re.compile(r"\s*&(?![&>])")
 ECHO_FLAGS = re.compile(r"^-[neE]+$")
+PRINTF_DIRECTIVE = re.compile(r"%(?:%|[-+ #0]*(\*|[0-9]*)(?:\.(\*|[0-9]*))?([a-zA-Z]))")
 SHELL_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|c.|[0-7]{1,3}|.)", re.DOTALL)
 ECHO_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|c.|0[0-7]{0,3}|.)", re.DOTALL)
 ESCAPED_CHARACTERS = {
@@ -106,10 +115,12 @@ MAX_CODE_POINT = 0x10FFFF
 CONTROL_CHARACTER_MASK = 0x1F
 RUNLEVEL = re.compile(r"^[0-6sSqQ]$")
 INIT_COMMANDS = {"init", "telinit", "/sbin/init", "/usr/sbin/init", "/sbin/telinit", "/usr/sbin/telinit"}
-FIND_NON_FILTERS = {
-    "-mindepth", "-maxdepth", "-depth", "-print", "-print0", "-xdev", "-mount", "-follow", "-noleaf", "-daystart",
-    "-ignore_readdir_race", "-regextype",
+FIND_FILTERS = {
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type", "-xtype", "-size",
+    "-empty", "-perm", "-user", "-group", "-uid", "-gid", "-nouser", "-nogroup", "-links", "-inum", "-samefile",
+    "-lname", "-ilname", "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-used", "-fstype", "-context",
 }
+FIND_ALTERNATIVES = {"-o", "-or", ","}
 FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
 SCRIPT_VALUE_OPTIONS = (
     "-t", "-T", "-B", "-I", "-O", "-E", "-m", "-F", "--log-out", "--log-in", "--log-io", "--log-timing", "--timing",
@@ -123,6 +134,8 @@ OPERATORS = (
     "|", "&", ";", "(", ")", "<", ">",
 )
 WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>"}
+EXIT_COMMANDS = {"exit", "return"}
+AND_OR_JOINERS = {"&&", "||", "|", "|&"}
 
 
 class Blocked(Exception):
@@ -134,21 +147,27 @@ class ParseError(Exception):
 
 
 class Segment:
-    def __init__(self, pipeline, depth):
+    def __init__(self, pipeline, depth, group):
         self.words = []
         self.pipeline = pipeline
         self.depth = depth
+        self.group = group
+        self.terminator = None
         self.write_targets = []
         self.input_texts = []
         self.nested_texts = []
+
+    def has_content(self):
+        return bool(self.words or self.write_targets or self.input_texts or self.nested_texts)
 
 
 class Call:
     def __init__(
         self, cwd, protected_dirs, working_dir, nesting, segment, from_stdin=False, placeholders=None,
-        is_cdpath_set=False,
+        is_cdpath_set=False, budget=None,
     ):
         self.cwd = cwd
+        self.budget = budget
         self.is_cdpath_set = is_cdpath_set
         self.protected_dirs = protected_dirs
         self.working_dir = working_dir
@@ -224,6 +243,8 @@ class CommandParser:
         self.index = 0
         self.depth = 0
         self.pipeline = 0
+        self.groups = [0]
+        self.group_count = 0
         self.segments = []
         self.segment = self.start_segment()
         self.word = None
@@ -232,7 +253,7 @@ class CommandParser:
         self.heredocs = []
 
     def start_segment(self):
-        segment = Segment(self.pipeline, self.depth)
+        segment = Segment(self.pipeline, self.depth, self.groups[-1])
         self.segments.append(segment)
         return segment
 
@@ -259,11 +280,14 @@ class CommandParser:
         elif kind == "herestring":
             self.segment.input_texts.append(word)
 
-    def split(self, is_pipe=False):
+    def split(self, terminator=";"):
         self.finish_word()
         if self.redirect is not None:
             raise ParseError("redirect without a target")
-        if not is_pipe:
+        self.segment.terminator = terminator
+        if terminator == "&" and not self.segment.has_content() and len(self.segments) > 1:
+            self.segments[-2].terminator = terminator
+        if terminator not in ("|", "|&"):
             self.pipeline += 1
         self.segment = self.start_segment()
 
@@ -273,7 +297,7 @@ class CommandParser:
         self.split()
         if self.heredocs:
             self.read_heredocs()
-        return [s for s in self.segments if s.words or s.write_targets or s.input_texts or s.nested_texts]
+        return [segment for segment in self.segments if segment.has_content()]
 
     def step(self, char):
         text = self.text
@@ -410,18 +434,20 @@ class CommandParser:
                 ">&": "duplicate", "<&": "duplicate", "<": "read", "<<": "heredoc", "<<-": "heredoc-strip",
                 "<<<": "herestring",
             }.get(operator, "write")
-        elif operator in ("|", "|&"):
-            self.split(is_pipe=True)
         elif operator == "(":
             self.finish_word()
             self.depth += 1
-            self.split()
+            self.group_count += 1
+            self.groups.append(self.group_count)
+            self.split(operator)
         elif operator == ")":
             self.finish_word()
             self.depth = max(self.depth - 1, 0)
-            self.split()
+            if len(self.groups) > 1:
+                self.groups.pop()
+            self.split(operator)
         else:
-            self.split()
+            self.split(operator)
 
     def read_heredocs(self):
         text = self.text
@@ -472,6 +498,38 @@ def is_contained(path, call):
 
 def is_strictly_contained(path, call):
     return is_contained(path, call) and path != call.working_dir
+
+
+def protected_descendants(path, call):
+    return [directory for directory in call.protected_dirs if directory != path and is_within(directory, path)]
+
+
+def matches_wildcard(name, pattern):
+    if "[" in pattern:
+        return True
+    pattern = re.sub(r"\*+", "*", pattern)
+    if len(pattern) - pattern.count("*") > len(name):
+        return False
+    name_index = pattern_index = 0
+    star, mark = -1, 0
+    while name_index < len(name):
+        if pattern_index < len(pattern) and pattern[pattern_index] == "*":
+            star, mark = pattern_index, name_index
+            pattern_index += 1
+        elif pattern_index < len(pattern) and pattern[pattern_index] in ("?", name[name_index]):
+            name_index += 1
+            pattern_index += 1
+        elif star >= 0:
+            mark += 1
+            name_index, pattern_index = mark, star + 1
+        else:
+            return False
+    return not pattern[pattern_index:].strip("*")
+
+
+def can_glob_select(pattern, relative):
+    globs, parts = pattern.split("/"), relative.split("/")
+    return len(parts) >= len(globs) and all(map(matches_wildcard, parts, globs))
 
 
 def resolve_path(raw, cwd):
@@ -527,9 +585,14 @@ def judge_deletion(raw, is_recursive, call):
         pattern = path[len(anchor):].lstrip("/")
         if is_recursive and anchor == call.working_dir and not pattern.strip("*?."):
             raise Blocked(f"recursive rm of {raw} wipes the working directory")
+        for directory in protected_descendants(anchor, call):
+            if can_glob_select(pattern, os.path.relpath(directory, anchor)):
+                raise Blocked(f"rm glob {raw} can select the protected directory {directory}")
         return
     if is_protected(path, call):
         raise Blocked(f"rm target {path} is a system, home or credential path")
+    if is_recursive and protected_descendants(path, call):
+        raise Blocked(f"recursive rm of {path} deletes a protected directory inside it")
     if is_recursive and not is_strictly_contained(path, call):
         raise Blocked(f"recursive rm of {path} is outside the working directory and temp dirs")
 
@@ -588,12 +651,16 @@ def check_single_deletion(arguments, call):
 
 
 def has_find_filter(expression):
-    for word in expression:
-        if word in FIND_ACTIONS:
-            return False
-        if word.startswith("-") and word not in FIND_NON_FILTERS:
-            return True
-    return False
+    tests = list(itertools.takewhile(lambda word: word not in FIND_ACTIONS, expression))
+    if FIND_ALTERNATIVES & set(expression[len(tests):]):
+        return False
+    branches = [[]]
+    for word in tests:
+        if word in FIND_ALTERNATIVES:
+            branches.append([])
+        else:
+            branches[-1].append(word)
+    return all(any(word in FIND_FILTERS or word.startswith("-newer") for word in branch) for branch in branches)
 
 
 def check_find(arguments, call):
@@ -609,14 +676,18 @@ def check_find(arguments, call):
                 raise Blocked("find -delete outside the working directory and temp dirs")
             if path == call.working_dir and not has_filter:
                 raise Blocked("find -delete with no filter wipes the working directory")
-    entry = "entry" if has_filter else "*"
+            if protected_descendants(path, call):
+                raise Blocked(f"find -delete under {path} reaches a protected directory")
     index = 0
     while index < len(expression):
         if expression[index] in ("-exec", "-execdir", "-ok", "-okdir"):
             end = index + 1
             while end < len(expression) and expression[end] not in (";", "+"):
                 end += 1
-            known = [f"{path}/{entry}" for path in resolved if path]
+            known = [
+                f"{path}/{'entry' if has_filter and not protected_descendants(path, call) else '*'}"
+                for path in resolved if path
+            ]
             inner = call.derive(placeholders=known, from_stdin=call.from_stdin or len(known) < len(resolved))
             analyze_words(expression[index + 1:end], inner)
             index = end
@@ -697,9 +768,9 @@ def check_git(arguments, call):
     if not rest:
         return
     subcommand, options = rest[0], rest[1:]
-    if subcommand == "reset" and any(is_long_option(option, "--hard", 4) for option in options):
+    if subcommand == "reset" and any(is_long_option(option, "--hard", 3) for option in options):
         raise Blocked("git reset --hard discards uncommitted work")
-    if subcommand == "push" and any(is_long_option(option, "--mirror", 4) for option in options):
+    if subcommand == "push" and any(is_long_option(option, "--mirror", 3) for option in options):
         raise Blocked("git push --mirror overwrites and deletes remote refs")
     if subcommand in ("rebase", "cherry-pick") and not GIT_RECOVERY_OPTIONS & set(options):
         raise Blocked(f"git {subcommand} rewrites history")
@@ -1058,7 +1129,7 @@ def is_destructive_sql(text):
             if SQL_DESTRUCTIVE_STATEMENT.search(statement):
                 return True
             delete = SQL_DELETE.search(statement)
-            if delete and not SQL_REAL_WHERE.search(statement, delete.end()):
+            if delete and not SQL_REAL_WHERE.search(SQL_QUOTED.sub("''", statement[delete.end():])):
                 return True
     return False
 
@@ -1115,6 +1186,34 @@ def decode_escapes(text, pattern=SHELL_ESCAPE):
     return pattern.sub(decode_escape, text)
 
 
+def render_printf(arguments):
+    if arguments[:1] == ["--"]:
+        arguments = arguments[1:]
+    if not arguments:
+        return ""
+    values = iter(arguments[1:])
+
+    def substitute(match):
+        width, precision, conversion = match.groups()
+        if conversion is None:
+            return "%"
+        if width == "*":
+            next(values, "")
+        if precision == "*":
+            precision = next(values, "")
+            if not precision.isdigit():
+                raise Blocked("a printf precision piped into a shell cannot be checked")
+        value = next(values, "")
+        if conversion == "b":
+            value = decode_escapes(value, ECHO_ESCAPE)
+        if conversion == "c":
+            return value[:1]
+        return value if precision is None else value[:int(precision or 0)]
+
+    rendered = PRINTF_DIRECTIVE.sub(substitute, decode_escapes(arguments[0]))
+    return " ".join([rendered, *values])
+
+
 def emitted_texts(words, input_texts):
     words = strip_prefixes(words)
     if not words:
@@ -1129,7 +1228,7 @@ def emitted_texts(words, input_texts):
         return [text, decode_escapes(text, ECHO_ESCAPE)] if any("e" in flag for flag in flags) else [text]
     if program == "printf":
         text = " ".join(arguments)
-        return [text, decode_escapes(text), decode_escapes(text, ECHO_ESCAPE)]
+        return [text, decode_escapes(text), decode_escapes(text, ECHO_ESCAPE), render_printf(arguments)]
     if program == "cat" and all(argument == "-" for argument in positionals(arguments)):
         return list(input_texts)
     return []
@@ -1183,13 +1282,20 @@ def check_container_script(text):
 
 def analyze_words(words, call):
     words = strip_prefixes(words)
+    for _ in range(MAX_WRAPPERS):
+        if not words or os.path.basename(words[0]) not in WRAPPERS:
+            break
+        program = os.path.basename(words[0])
+        inner, call = unwrap(program, words[1:], call)
+        if not inner:
+            return [program]
+        words = strip_prefixes(inner)
+    else:
+        raise Blocked("wrapper commands nest too deeply to check")
     if not words:
         return []
     program = os.path.basename(words[0])
     arguments = words[1:]
-    if program in WRAPPERS:
-        inner, inner_call = unwrap(program, arguments, call)
-        return analyze_words(inner, inner_call) if inner else [program]
     if program in ESCALATION_TOOLS:
         raise Blocked(f"{program} runs commands as another user")
     if program in FIREWALL_TOOLS:
@@ -1249,6 +1355,44 @@ def changed_directory(command, cwd, is_cdpath_set):
     return None if target == "-" or is_cdpath_search else resolve_path(target, cwd)
 
 
+class DirectoryState:
+    def __init__(self, group, directories):
+        self.group = group
+        self.directories = directories
+        self.fallback = ()
+        self.pending = None
+
+    def advance(self, command, terminator, is_cdpath_set):
+        changed = merge_directories(
+            changed_directory(command, directory, is_cdpath_set) for directory in self.directories
+        )
+        if self.pending is not None:
+            is_exit = bool(command) and command[0] in EXIT_COMMANDS
+            changed = self.pending if is_exit else merge_directories(changed + self.pending)
+            self.pending = None
+        elif changed != self.directories and terminator == "||":
+            self.pending = changed
+            changed = self.directories
+        elif changed != self.directories and terminator != "&&":
+            changed = merge_directories(self.directories + changed)
+        elif changed != self.directories:
+            self.fallback = merge_directories(self.fallback + self.directories)
+        if terminator != "&&" and self.fallback:
+            changed = merge_directories(changed + self.fallback)
+            self.fallback = ()
+        self.directories = changed
+
+
+def spend_budget(call, kind, amount):
+    call.budget[kind] -= amount
+    if call.budget[kind] < 0:
+        raise Blocked("the command has too many parts to check")
+
+
+def merge_directories(directories):
+    return tuple(dict.fromkeys(directories))[:MAX_DIRECTORY_CANDIDATES + 1]
+
+
 def check_pipeline(members):
     readers = [position for position, (_, command, _) in enumerate(members) if reads_script_from_stdin(command)]
     if readers:
@@ -1273,22 +1417,41 @@ def check_pipeline(members):
 def analyze_text(text, call):
     if call.nesting > MAX_NESTING:
         raise Blocked("commands nest too deeply to check")
+    spend_budget(call, 1, len(text))
     if is_fork_bomb(text):
         raise Blocked("potential fork bomb or endless background loop")
-    directories = [call.cwd]
+    segments = CommandParser(text).parse()
+    pipeline_sizes = {}
+    for segment in segments:
+        pipeline_sizes[segment.pipeline] = pipeline_sizes.get(segment.pipeline, 0) + 1
+    is_background = [False] * (len(segments) + 1)
+    for index in range(len(segments) - 1, -1, -1):
+        terminator = segments[index].terminator
+        is_background[index] = terminator == "&" or (terminator in AND_OR_JOINERS and is_background[index + 1])
+    states = [DirectoryState(0, (call.cwd,))]
     pipelines = {}
-    for segment in CommandParser(text).parse():
-        del directories[segment.depth + 1:]
-        while len(directories) <= segment.depth:
-            directories.append(directories[-1])
-        local = call.derive(cwd=directories[segment.depth], segment=segment, from_stdin=False, placeholders=None)
-        for nested_text in segment.nested_texts:
-            analyze_text(nested_text, local.derive(nesting=call.nesting + 1, segment=None))
-        for target in segment.write_targets:
-            check_write_target(target, local)
-        command = analyze_words(segment.words, local)
-        pipelines.setdefault(segment.pipeline, []).append((segment, command, local))
-        directories[segment.depth] = changed_directory(command, directories[segment.depth], call.is_cdpath_set)
+    for index, segment in enumerate(segments):
+        del states[segment.depth + 1:]
+        while len(states) <= segment.depth:
+            states.append(DirectoryState(None, states[-1].directories))
+        state = states[segment.depth]
+        if state.group != segment.group:
+            state = states[segment.depth] = DirectoryState(segment.group, states[segment.depth - 1].directories)
+        if len(state.directories) > MAX_DIRECTORY_CANDIDATES:
+            raise Blocked("too many directory changes that may fail to check")
+        commands = []
+        for position, directory in enumerate(state.directories):
+            spend_budget(call, 0, 1)
+            local = call.derive(cwd=directory, segment=segment, from_stdin=False, placeholders=None)
+            for nested_text in segment.nested_texts:
+                analyze_text(nested_text, local.derive(nesting=call.nesting + 1, segment=None))
+            for target in segment.write_targets:
+                check_write_target(target, local)
+            command = analyze_words(segment.words, local)
+            commands.append(command)
+            pipelines.setdefault((segment.pipeline, position), []).append((segment, command, local))
+        is_subshell = pipeline_sizes[segment.pipeline] > 1 or is_background[index]
+        state.advance([] if is_subshell else commands[0], segment.terminator, call.is_cdpath_set)
     for members in pipelines.values():
         check_pipeline(members)
 
@@ -1313,11 +1476,14 @@ def evaluate(raw):
     if not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return "hook input has no Bash command"
     if len(tool_input["command"]) > MAX_COMMAND_LENGTH:
-        return f"the command is longer than {MAX_COMMAND_LENGTH // 1024} KB, too long to check"
+        return f"the command is longer than {MAX_COMMAND_LENGTH} characters, too long to check"
     cwd = payload.get("cwd")
     working_dir = os.path.normpath(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
     is_cdpath_set = bool(os.environ.get("CDPATH")) or "CDPATH" in tool_input["command"]
-    call = Call(working_dir, load_protected_dirs(), working_dir, 0, None, is_cdpath_set=is_cdpath_set)
+    call = Call(
+        working_dir, load_protected_dirs(), working_dir, 0, None, is_cdpath_set=is_cdpath_set,
+        budget=[MAX_SEGMENT_ANALYSES, MAX_PARSED_CHARACTERS],
+    )
     try:
         analyze_text(tool_input["command"], call)
     except Blocked as blocked:
