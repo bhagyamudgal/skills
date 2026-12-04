@@ -1,0 +1,68 @@
+# Safety hook
+
+`safety-hook.py` is a Claude Code `PreToolUse` hook for the Bash tool. It reads the tool call on stdin, exits 2 with a `BLOCKED: <reason>` line on stderr when the command could do damage that is hard to undo, and exits 0 otherwise. Claude Code shows the reason to the agent, which then asks you to run the command yourself.
+
+The hook parses the command the way a shell splits it: quotes, escapes, newlines, comments, heredocs, `$(…)`, backticks, process substitution, subshells and `cd`. Each rule then looks at the commands that would actually run, so `git commit -m "explain git rebase"` passes while `git -C . rebase main` is blocked. It also follows `bash -c`, `sh -c`, `eval`, `alias`, `trap`, `env`, `nice`, `timeout`, `xargs`, `find -exec`, `script`, heredocs and here-strings fed to a shell, `source <(…)`, `bash /dev/stdin`, `bash -s`, and `echo`, `printf` or `cat <<EOF` output piped into a shell, with `\n` and `\t` escapes decoded.
+
+It fails closed. Malformed input, a command it cannot parse, or any internal error blocks the command. One case fails open: if the hook runs past its timeout, Claude Code lets the command through. A 64 KB command, the longest it accepts, takes under a second.
+
+It is a guardrail against agent mistakes, not a sandbox. Code that builds a command at runtime gets past it. Examples are `python -c`, `node -e`, a script file, `curl … | bash`, and commands run inside a container through `docker exec` or `docker run`. The one container check is destructive SQL sent to a database client.
+
+## Install
+
+Needs `python3` 3.8 or newer on the PATH.
+
+```bash
+mkdir -p ~/.claude
+curl -fsSL https://raw.githubusercontent.com/bhagyamudgal/skills/main/tools/safety-hook/safety-hook.py -o ~/.claude/safety-hook.py
+```
+
+Then register it in `~/.claude/settings.json`, merged into any `hooks` you already have:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "python3 -I \"$HOME/.claude/safety-hook.py\" || exit 2" }]
+      }
+    ]
+  }
+}
+```
+
+Claude Code treats any exit code other than 2 as a non-blocking hook error. The `|| exit 2` turns a missing `python3` (exit 127) into a block instead of an allow. `-I` stops Python from importing modules from the working directory.
+
+### Protecting your own directories
+
+The hook always protects `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.claude` and `~/.config/gh`. To protect more, set `SAFETY_HOOK_PROTECTED_DIRS` to a colon-separated list. `~/` expands to your home, and a relative entry is read relative to your home:
+
+```json
+{
+  "env": { "SAFETY_HOOK_PROTECTED_DIRS": "~/.my-tool:~/.config/other-tool" }
+}
+```
+
+## What it blocks
+
+| Area | Blocked | Still allowed |
+|---|---|---|
+| git | `reset --hard` (also abbreviated, such as `--har`), `rebase`, `cherry-pick`, `push --force`, `push -f` and combined flags such as `-fu`, `push +ref`, `push --mirror`, with or without `-C`/`-c` before the subcommand, and aliases defined with `-c alias.…` | `push --force-with-lease`, which aborts when the remote moved since your last fetch; any text inside a commit message or PR body |
+| `rm`, `unlink`, `shred`, `find -delete` | `/`, your home itself, `/tmp` itself, system roots (`/etc`, `/usr`, `/var`, `/opt`, `/dev`, other users' homes, and on macOS `/System`, `/Library`, `/Applications`, `/private`), the protected directories above, globs that reach into any of those, brace expansion, targets built from a variable other than `$HOME`/`$PWD` or from command substitution, `rm -r` outside the working directory and temp dirs, `rm -r *` or `rm -r .*` on the working directory itself, the same through `find -exec rm -r {}` or `find -delete` with no test such as `-name` or `-type` (`-mindepth` and `-maxdepth` are not tests), `rm -r` through `xargs`, and `rm -r` after a relative `cd` while `CDPATH` is set | single files anywhere else under your home; `rm -r` inside the working directory (after any `cd`), `/tmp`, `/var/tmp`, `/private/tmp` and `/var/folders`; globs with a literal part such as `rm -rf *.log` or `rm -rf dist/*`; `find . … -delete` with a filter inside the working directory |
+| Writes | redirects (`>`, `>>`, `&>`), `tee`, `cp`, `mv`, `ln`, `install`, `rsync`, `dd of=`, `truncate`, `sed -i`, `perl -i`, `curl -o`/`--output-dir`, `wget -O`/`-P`, `tar -x … -C` and `unzip -d` into a protected path or a shell config file (`.bashrc`, `.zshrc`, `.profile`, `.bash_profile`, `.zprofile`, `.zshenv`, `.zlogin`, `.bash_login`, anything under `~/.config/fish`); `tar -x … -C` and `unzip -d` into `/` or your home itself | reading those files; writes to `/dev/null`, `/dev/stdout`, `/dev/stderr`; `tar -c -C ~/.ssh`, which only reads; `wget -P ~` and `curl --output-dir ~` |
+| `sudo` | everything except the three forms on the right, plus all of `doas`, `su`, `pkexec` and `run0` | `sudo -n true`, `sudo apt-get update`, `sudo apt-get install -y <package names>` (no `.deb` paths, no `-o` options) |
+| Services and power | `systemctl` verbs that change a system unit, `systemctl -H`/`-M`, any `service` call other than `service <name> status` and `service --status-all`, `launchctl load`/`unload`/`bootstrap`/`bootout`/`kickstart`/`enable`/`disable`/`remove`/`submit`/`kill`/`stop`/`start`, `defaults write`, `scutil --set`, `networksetup` changes, `shutdown`, `reboot`, `halt`, `poweroff`, `init <runlevel>` and `telinit <runlevel>` | read-only `systemctl` verbs, any `systemctl --user` command, `launchctl list`, a project script named `./init` |
+| Databases | `DROP DATABASE`/`SCHEMA`/`TABLE`, `TRUNCATE`, `DELETE FROM x` without a real `WHERE`, `dropDatabase()`, `.drop()`, `deleteMany({})` and `FLUSHALL`/`FLUSHDB`, in any case and after SQL comments, when they reach a client such as `psql`, `mysql`, `sqlite3`, `mongosh` or `redis-cli` through arguments (including `--command=`), a heredoc or a pipe, including through `docker exec` and a `sh -c` or heredoc-fed shell inside it, and after a psql meta-command line such as `\c db`; `dropdb`; `mysqladmin drop` | the same words anywhere a client does not receive them, or inside a comment after a harmless statement |
+| Docker | `system`/`container`/`image`/`volume`/`network`/`builder` `prune`, `volume rm`, `network rm`, forced `rm`/`rmi` (also as `container rm`/`image rm`), `stop`/`kill`/`rm` on `$(…)` or `--all`, `compose down -v` | everything else, including `docker rm <name>` |
+| Other | global `npm`/`yarn`/`pnpm`/`bun` uninstall, firewall tools (`iptables`, `nft`, `ufw`, `firewall-cmd`, `pfctl`), `kill` of PID 1 or `-1`, `killall`/`pkill` of `init`/`systemd`/`launchd`, `mkfs*`, `fdisk`, `sfdisk`, `gdisk`, `sgdisk`, `parted`, `wipefs`, `blkdiscard`, `diskutil`, `chmod`/`chown`/`chgrp` on a protected path, any `crontab` call other than listing, fork bombs, a `while true` loop that starts background jobs, `curl`/`wget`/`nc`/`scp`/`rsync` in the same pipeline as a secret file (`.env`, `*.env`, SSH keys, `.pem`, `.key`, `.netrc`, `.npmrc`, `.pgpass`, `credentials`, files under `.ssh/`, `.aws/`, `.gnupg/`, `.kube/`, `.docker/`, `.config/gh/`) | `crontab -l`, `crontab -u <user> -l`, local `chmod +x` |
+
+Not covered: `git clean`, `git push --delete`, `UPDATE` without `WHERE`, `DROP INDEX` and `DROP VIEW`, a `WHERE` that is always true other than `1=1` and `true`, the contents of `psql -f <file>` and `sqlite3 .read`, non-recursive `xargs rm`, and a destructive command staged across several tool calls (written to a file in one, run in the next).
+
+## Test
+
+```bash
+python3 -m unittest tools/eval/test_safety_hook.py
+```
+
+Each case runs the hook with `HOME=/home/user` and a working directory of `/home/user/project`. Add a blocked and an allowed case for every rule you change. CI runs the suite on Linux only. The hook uses only the Python standard library and no shell tools, so it behaves the same on macOS.
