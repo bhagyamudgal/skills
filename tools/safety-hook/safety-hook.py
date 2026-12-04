@@ -116,10 +116,14 @@ GIT_PAGER_FLAG = re.compile(r"^-[FRSXKimMNQ]+$")
 SHELL_METACHARACTERS = re.compile(r"[;&|$`<>(){}\\'\"\n*?\[]")
 GIT_CONFIG_ENVIRONMENT = re.compile(r"^GIT_CONFIG_(?:PARAMETERS|KEY_\d+)\+?=")
 GIT_COMMAND_ENVIRONMENT = re.compile(
-    r"^(?:GIT_(?:SSH_COMMAND|SSH|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|ALLOW_PROTOCOL"
-    r"|CONFIG|CONFIG_GLOBAL|CONFIG_SYSTEM|EXEC_PATH|TEMPLATE_DIR)|PAGER|LESSOPEN|LESSCLOSE)\+?=(.*)$",
+    r"^(?:GIT_(?:SSH_COMMAND|SSH|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|ALLOW_PROTOCOL)"
+    r"|PAGER|LESSOPEN|LESSCLOSE)\+?=(.*)$",
     re.DOTALL
 )
+GIT_PATH_ENVIRONMENT = re.compile(
+    r"^GIT_(?:CONFIG|CONFIG_GLOBAL|CONFIG_SYSTEM|EXEC_PATH|TEMPLATE_DIR)\+?=(.*)$", re.DOTALL
+)
+GIT_SAFE_PATH_VALUES = {"", "/dev/null"}
 GIT_COMMAND_OPTIONS = ("--upload-pack", "--receive-pack", "--exec")
 GIT_MIRROR_CONFIG = re.compile(r"^remote\.[^.]+\.mirror$", re.IGNORECASE)
 GIT_FALSE_VALUES = {"false", "0", "no", "off"}
@@ -826,6 +830,9 @@ def check_git_assignments(words):
         setting = GIT_COMMAND_ENVIRONMENT.match(word)
         if setting and not is_harmless_git_value(setting.group(1)):
             raise Blocked(f"{word.split('=', 1)[0]} makes git run another command")
+        location = GIT_PATH_ENVIRONMENT.match(word)
+        if location and location.group(1) not in GIT_SAFE_PATH_VALUES:
+            raise Blocked(f"{word.split('=', 1)[0]} points git at config or programs that can run another command")
 
 
 def check_git_setting(key, value):

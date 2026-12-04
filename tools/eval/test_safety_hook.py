@@ -393,6 +393,8 @@ BLOCKED_COMMANDS = [
     'GIT_TEMPLATE_DIR=/tmp/evil git init x',
     "PAGER='sh -c id' git log",
     "LESSOPEN='|id %s' git log",
+    'GIT_CONFIG_GLOBAL=less git log',
+    'GIT_EXEC_PATH=cat git status',
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
@@ -610,6 +612,7 @@ ALLOWED_COMMANDS = [
     'PATH+=:/opt/bin make',
     'GIT_AUTHOR_NAME=x git commit -m msg',
     'cd "$DIR" && echo hi > out.log',
+    'GIT_CONFIG_SYSTEM= git status',
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [
