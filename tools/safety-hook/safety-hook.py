@@ -65,7 +65,7 @@ NETWORKSETUP_READ_PREFIXES = ("-get", "-list", "-print", "-help", "-version", "-
 APT_FLAGS = {"-y", "--yes", "-q", "-qq", "--quiet", "--no-install-recommends"}
 APT_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?(=[A-Za-z0-9.+:~-]+)?$")
 SUDO_FLAG = re.compile(r"^-[nS]+$")
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 CHMOD_MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*)$")
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
 SQL_DESTRUCTIVE_STATEMENT = re.compile(
@@ -94,7 +94,7 @@ QUOTE_OR_COMMENT = re.compile(
 BACKGROUND_AMPERSAND = re.compile(r"(?<![&<>|])&(?![&>])")
 TRAILING_AMPERSAND = re.compile(r"\s*&(?![&>])")
 ECHO_FLAGS = re.compile(r"^-[neE]+$")
-PRINTF_DIRECTIVE = re.compile(r"%(?:%|[-+ #0]*(\*|[0-9]*)(?:\.(\*|[0-9]*))?([a-zA-Z]))")
+PRINTF_DIRECTIVE = re.compile(r"%(?:%|[-+ #0]*(\*|[1-9][0-9]*)?(?:\.(\*|[0-9]*))?([a-zA-Z]))")
 SHELL_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|c.|[0-7]{1,3}|.)", re.DOTALL)
 ECHO_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|c.|0[0-7]{0,3}|.)", re.DOTALL)
 ESCAPED_CHARACTERS = {
@@ -105,11 +105,29 @@ GIT_COMMAND_CONFIG = re.compile(
     r"^(?:alias\.|core\.(?:fsmonitor|sshcommand|pager|editor|hookspath|askpass|gitproxy|alternaterefscommand)"
     r"|sequence\.editor|pager\.|diff\.external|diff\.[^.]+\.(?:command|textconv)|merge\.[^.]+\.driver|credential\."
     r"|filter\.|gpg\.(?:[\w-]+\.)?program|ssh\.variant|uploadpack\.|include(?:if)?\.|(?:diff|merge)tool\."
-    r"|remote\.[^.]+\.(?:uploadpack|receivepack|vcs)|[\w.-]*\.textconv)",
+    r"|remote\.[^.]+\.(?:uploadpack|receivepack|vcs)|[\w.-]*\.textconv|protocol\.(?:ext\.)?allow$)",
     re.IGNORECASE,
 )
-GIT_HARMLESS_CONFIG_VALUES = {"", "cat", "less", "more", "true", "false", ":", "0", "1", "yes", "no", "on", "off"}
+GIT_HARMLESS_CONFIG_VALUES = {
+    "", "cat", "less", "more", "true", "false", ":", "0", "1", "yes", "no", "on", "off", "never",
+}
+GIT_SAFE_PAGERS = {"cat", "less", "more"}
+GIT_PAGER_FLAG = re.compile(r"^-[A-NP-Za-np-z]+$")
+SHELL_METACHARACTERS = re.compile(r"[;&|$`<>(){}\\'\"\n*?\[]")
 GIT_CONFIG_ENVIRONMENT = re.compile(r"^GIT_CONFIG_(?:PARAMETERS|KEY_\d+)=")
+GIT_COMMAND_ENVIRONMENT = re.compile(
+    r"^GIT_(?:SSH_COMMAND|SSH|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|ALLOW_PROTOCOL)=(.*)$", re.DOTALL
+)
+GIT_COMMAND_OPTIONS = ("--upload-pack", "--receive-pack", "--exec")
+GIT_MIRROR_CONFIG = re.compile(r"^remote\.[^.]+\.mirror$", re.IGNORECASE)
+GIT_FALSE_VALUES = {"false", "0", "no", "off"}
+EXPORT_COMMANDS = {"export", "declare", "typeset", "local", "readonly"}
+TAR_WRITE_MODES = set("cruA")
+TAR_WRITE_OPTIONS = {"--create", "--append", "--update", "--concatenate", "--catenate"}
+SQL_RETURNING = re.compile(r"\breturning\b", re.IGNORECASE)
+GIT_COMMAND_OPTION_SHORTEST = 3
+GIT_TRANSPORT_SUBCOMMANDS = {"clone", "fetch", "pull", "push", "ls-remote", "archive"}
+TAR_VALUE_LETTERS = set("bfgCHKLNTVX")
 EVAL_DIRECTORY_CHANGE = re.compile(r"(?<![\w-])(?:cd|pushd|popd)(?![\w-])")
 MAX_CODE_POINT = 0x10FFFF
 CONTROL_CHARACTER_MASK = 0x1F
@@ -121,6 +139,7 @@ FIND_FILTERS = {
     "-lname", "-ilname", "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-used", "-fstype", "-context",
 }
 FIND_ALTERNATIVES = {"-o", "-or", ","}
+FIND_NAME_TESTS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
 FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir", "-delete"}
 SCRIPT_VALUE_OPTIONS = (
     "-t", "-T", "-B", "-I", "-O", "-E", "-m", "-F", "--log-out", "--log-in", "--log-io", "--log-timing", "--timing",
@@ -135,7 +154,8 @@ OPERATORS = (
 )
 WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>"}
 EXIT_COMMANDS = {"exit"}
-AND_OR_JOINERS = {"&&", "||", "|", "|&"}
+PIPE_TERMINATORS = ("|", "|&")
+AND_OR_JOINERS = {"&&", "||", *PIPE_TERMINATORS}
 
 
 class Blocked(Exception):
@@ -147,11 +167,12 @@ class ParseError(Exception):
 
 
 class Segment:
-    def __init__(self, pipeline, depth, group):
+    def __init__(self, pipeline, stream, depth, reset_from):
         self.words = []
         self.pipeline = pipeline
+        self.stream = stream
         self.depth = depth
-        self.group = group
+        self.reset_from = reset_from
         self.terminator = None
         self.write_targets = []
         self.input_texts = []
@@ -243,8 +264,8 @@ class CommandParser:
         self.index = 0
         self.depth = 0
         self.pipeline = 0
-        self.groups = [0]
-        self.group_count = 0
+        self.stream = 0
+        self.opened = None
         self.segments = []
         self.segment = self.start_segment()
         self.word = None
@@ -252,8 +273,10 @@ class CommandParser:
         self.redirect = None
         self.heredocs = []
 
-    def start_segment(self):
-        segment = Segment(self.pipeline, self.depth, self.groups[-1])
+    def start_segment(self, carried=None):
+        reset_from = min((depth for depth in (carried, self.opened) if depth is not None), default=None)
+        self.opened = None
+        segment = Segment(self.pipeline, self.stream, self.depth, reset_from)
         self.segments.append(segment)
         return segment
 
@@ -280,16 +303,22 @@ class CommandParser:
         elif kind == "herestring":
             self.segment.input_texts.append(word)
 
+    def is_line_continued(self):
+        is_empty = self.word is None and self.redirect is None and not self.segment.has_content()
+        return is_empty and len(self.segments) > 1 and self.segments[-2].terminator in AND_OR_JOINERS
+
     def split(self, terminator=";"):
         self.finish_word()
         if self.redirect is not None:
             raise ParseError("redirect without a target")
         self.segment.terminator = terminator
-        if terminator == "&" and not self.segment.has_content() and len(self.segments) > 1:
+        if terminator in ("&", *PIPE_TERMINATORS) and not self.segment.has_content() and len(self.segments) > 1:
             self.segments[-2].terminator = terminator
-        if terminator not in ("|", "|&"):
+        if terminator not in PIPE_TERMINATORS:
             self.pipeline += 1
-        self.segment = self.start_segment()
+        if terminator not in (*PIPE_TERMINATORS, "(", ")") and self.depth == 0:
+            self.stream += 1
+        self.segment = self.start_segment(None if self.segment.has_content() else self.segment.reset_from)
 
     def parse(self):
         while self.index < len(self.text):
@@ -305,7 +334,8 @@ class CommandParser:
             self.finish_word()
             self.index += 1
         elif char == "\n":
-            self.split()
+            if not self.is_line_continued():
+                self.split()
             self.index += 1
             self.read_heredocs()
         elif char == "#" and self.word is None:
@@ -437,14 +467,11 @@ class CommandParser:
         elif operator == "(":
             self.finish_word()
             self.depth += 1
-            self.group_count += 1
-            self.groups.append(self.group_count)
+            self.opened = self.depth if self.opened is None else min(self.opened, self.depth)
             self.split(operator)
         elif operator == ")":
             self.finish_word()
             self.depth = max(self.depth - 1, 0)
-            if len(self.groups) > 1:
-                self.groups.pop()
             self.split(operator)
         else:
             self.split(operator)
@@ -528,8 +555,7 @@ def matches_wildcard(name, pattern):
 
 
 def can_glob_select(pattern, relative):
-    globs, parts = pattern.split("/"), relative.split("/")
-    return len(parts) >= len(globs) and all(map(matches_wildcard, parts, globs))
+    return all(map(matches_wildcard, relative.split("/"), pattern.split("/")))
 
 
 def resolve_path(raw, cwd):
@@ -549,13 +575,18 @@ def resolve_path(raw, cwd):
         if not cwd:
             return None
         expanded = os.path.join(cwd, expanded)
-    if len(expanded) > MAX_PATH_LENGTH:
-        return None
-    return re.sub(r"^/+", "/", os.path.normpath(expanded))
+    normalized = re.sub(r"^/+", "/", os.path.normpath(expanded))
+    return None if len(normalized) > MAX_PATH_LENGTH else normalized
 
 
 def is_plain_relative(raw):
     return not raw.startswith(("/", "~")) and not any(char in raw for char in "$`*?[{") and ".." not in raw.split("/")
+
+
+def is_hidden_relative(raw):
+    if raw.startswith(("/", "~", "$")):
+        return False
+    return any(part.startswith(".") and part != "." for part in raw.split("/"))
 
 
 def first_glob_index(path):
@@ -599,6 +630,8 @@ def judge_deletion(raw, is_recursive, call):
 
 def check_write_target(raw, call):
     path = resolve_path(raw, call.cwd)
+    if path is None and call.cwd is None and is_hidden_relative(raw):
+        raise Blocked(f"cannot tell which directory the relative write to {raw} lands in")
     if path is None or path in DEVICE_SINKS or path.startswith("/dev/fd/"):
         return
     is_rc_file = os.path.basename(path) in SHELL_RC_FILES and os.path.dirname(path) == HOME
@@ -660,7 +693,15 @@ def has_find_filter(expression):
             branches.append([])
         else:
             branches[-1].append(word)
-    return all(any(word in FIND_FILTERS or word.startswith("-newer") for word in branch) for branch in branches)
+    return all(any(is_narrowing_test(branch, index) for index in range(len(branch))) for branch in branches)
+
+
+def is_narrowing_test(words, index):
+    word = words[index]
+    if word in FIND_NAME_TESTS:
+        pattern = words[index + 1] if index + 1 < len(words) else ""
+        return bool(pattern.strip("*"))
+    return word in FIND_FILTERS or word.startswith("-newer")
 
 
 def check_find(arguments, call):
@@ -757,17 +798,58 @@ def git_config_settings(arguments):
     return settings
 
 
+def is_harmless_git_value(value):
+    if value is None:
+        return False
+    if value.lower() in GIT_HARMLESS_CONFIG_VALUES:
+        return True
+    words = value.split()
+    if not words or SHELL_METACHARACTERS.search(value):
+        return False
+    return os.path.basename(words[0]) in GIT_SAFE_PAGERS and all(GIT_PAGER_FLAG.match(word) for word in words[1:])
+
+
+def is_git_command_option(option, subcommand):
+    name = option.split("=", 1)[0]
+    is_short_bundle = option.startswith("-") and not option.startswith("--")
+    if subcommand == "clone" and is_short_bundle and "u" in option[1:]:
+        return True
+    return len(name) >= GIT_COMMAND_OPTION_SHORTEST and any(command.startswith(name) for command in GIT_COMMAND_OPTIONS)
+
+
+def check_git_assignments(words):
+    for word in words:
+        if GIT_CONFIG_ENVIRONMENT.match(word):
+            raise Blocked("GIT_CONFIG_* environment settings can run another command")
+        setting = GIT_COMMAND_ENVIRONMENT.match(word)
+        if setting and not is_harmless_git_value(setting.group(1)):
+            raise Blocked(f"{word.split('=', 1)[0]} makes git run another command")
+
+
+def check_git_setting(key, value):
+    if GIT_COMMAND_CONFIG.match(key) and not is_harmless_git_value(value):
+        raise Blocked(f"git -c {key} can run another command or hide the real subcommand")
+    if GIT_MIRROR_CONFIG.match(key) and (value is None or value.lower() not in GIT_FALSE_VALUES):
+        raise Blocked(f"git -c {key} turns a push into a mirror push that deletes remote refs")
+
+
 def check_git(arguments, call):
-    environment = call.segment.words if call.segment is not None else []
-    if any(GIT_CONFIG_ENVIRONMENT.match(word) for word in environment):
-        raise Blocked("GIT_CONFIG_* environment settings can run another command")
     for key, value in git_config_settings(arguments):
-        if GIT_COMMAND_CONFIG.match(key) and (value is None or value.lower() not in GIT_HARMLESS_CONFIG_VALUES):
-            raise Blocked(f"git -c {key} can run another command or hide the real subcommand")
+        check_git_setting(key, value)
     rest = skip_options(arguments, GIT_VALUE_OPTIONS)
     if not rest:
         return
     subcommand, options = rest[0], rest[1:]
+    transport_options = itertools.takewhile(lambda option: option != "--", options)
+    if subcommand in GIT_TRANSPORT_SUBCOMMANDS and any(is_git_command_option(option, subcommand) for option in transport_options):
+        raise Blocked(f"git {subcommand} with --upload-pack, --receive-pack or --exec runs another command")
+    if subcommand == "clone":
+        for setting in option_values(options, "c", ("--config",)):
+            key, _, value = setting.partition("=")
+            check_git_setting(key.strip(), value.strip())
+    if subcommand == "submodule" and "foreach" in options:
+        command = skip_options(options[options.index("foreach") + 1:])
+        analyze_text(" ".join(command), call.derive(cwd=None, nesting=call.nesting + 1, segment=None))
     if subcommand == "reset" and any(is_long_option(option, "--hard", 3) for option in options):
         raise Blocked("git reset --hard discards uncommitted work")
     if subcommand == "push" and any(is_long_option(option, "--mirror", 3) for option in options):
@@ -929,9 +1011,26 @@ def is_tar_extraction(arguments):
     )
 
 
+def tar_archive_targets(arguments):
+    bundle, targets, rest = "", [], arguments
+    if arguments and not arguments[0].startswith("-"):
+        bundle, values = arguments[0], arguments[1:]
+        value_letters = [letter for letter in bundle if letter in TAR_VALUE_LETTERS]
+        targets = [value for letter, value in zip(value_letters, values) if letter == "f"]
+        rest = values[len(value_letters):]
+    is_writing = bool(TAR_WRITE_MODES & set(bundle)) or any(
+        argument in TAR_WRITE_OPTIONS
+        or (argument.startswith("-") and not argument.startswith("--") and TAR_WRITE_MODES & set(argument[1:]))
+        for argument in rest
+    )
+    return targets + option_values(rest, "f", ("--file",)) if is_writing else []
+
+
 def check_download_targets(program, arguments, call):
     file_short, file_names, directory_short, directory_names = DOWNLOAD_OUTPUTS[program]
     if program == "tar" and not is_tar_extraction(arguments):
+        for archive in tar_archive_targets(arguments):
+            check_write_target(archive, call)
         return
     directories = option_values(arguments, directory_short, directory_names)
     for directory in directories:
@@ -1018,7 +1117,10 @@ def unwrap(program, arguments, call):
             elif argument in ("-C", "--chdir") or argument.startswith("--chdir="):
                 call = call.derive(cwd=None)
                 index += 1 if "=" in argument else 2
-            elif argument.startswith("-") or ASSIGNMENT.match(argument):
+            elif argument.startswith("-"):
+                index += 1
+            elif ASSIGNMENT.match(argument):
+                check_git_assignments([argument])
                 index += 1
             else:
                 break
@@ -1079,7 +1181,10 @@ PROGRAM_RULES = {
 def strip_prefixes(words):
     while words:
         first = words[0]
-        if ASSIGNMENT.match(first) or first in RESERVED_WORDS:
+        if ASSIGNMENT.match(first):
+            check_git_assignments([first])
+            words = words[1:]
+        elif first in RESERVED_WORDS:
             words = words[1:]
         elif first == "function":
             words = words[2:]
@@ -1120,6 +1225,19 @@ def sql_candidates(text):
     return candidates + [strip_sql_comments(candidate) for candidate in candidates]
 
 
+def outer_clause(text):
+    depth = 0
+    kept = []
+    for char in text:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(depth - 1, 0)
+        elif depth == 0:
+            kept.append(char)
+    return SQL_RETURNING.split("".join(kept), 1)[0]
+
+
 def is_destructive_sql(text):
     for candidate in sql_candidates(text):
         if DATASTORE_WIPE.search(candidate):
@@ -1129,7 +1247,7 @@ def is_destructive_sql(text):
             if SQL_DESTRUCTIVE_STATEMENT.search(statement):
                 return True
             delete = SQL_DELETE.search(statement)
-            if delete and not SQL_REAL_WHERE.search(SQL_QUOTED.sub("''", statement[delete.end():])):
+            if delete and not SQL_REAL_WHERE.search(outer_clause(SQL_QUOTED.sub("''", statement[delete.end():]))):
                 return True
     return False
 
@@ -1224,10 +1342,10 @@ def render_printf(arguments):
         piece = PRINTF_DIRECTIVE.sub(substitute, form)
         pieces.append(piece)
         length += len(piece)
-        if position >= len(values) or position == start:
-            return "".join(pieces)
         if length > MAX_COMMAND_LENGTH:
             raise Blocked("printf output piped into a shell is too long to check")
+        if position >= len(values) or position == start:
+            return "".join(pieces)
 
 
 def emitted_texts(words, input_texts):
@@ -1312,6 +1430,8 @@ def analyze_words(words, call):
         return []
     program = os.path.basename(words[0])
     arguments = words[1:]
+    if program in EXPORT_COMMANDS:
+        check_git_assignments(argument for argument in arguments if ASSIGNMENT.match(argument))
     if program in ESCALATION_TOOLS:
         raise Blocked(f"{program} runs commands as another user")
     if program in FIREWALL_TOOLS:
@@ -1372,18 +1492,17 @@ def changed_directory(command, cwd, is_cdpath_set):
 
 
 class DirectoryState:
-    def __init__(self, group, directories):
-        self.group = group
+    def __init__(self, directories):
         self.directories = directories
         self.fallback = ()
         self.pending = None
 
-    def advance(self, command, terminator, is_cdpath_set):
+    def advance(self, command, terminator, is_cdpath_set, can_exit):
         changed = merge_directories(
             changed_directory(command, directory, is_cdpath_set) for directory in self.directories
         )
         if self.pending is not None:
-            is_exit = bool(command) and command[0] in EXIT_COMMANDS
+            is_exit = can_exit and bool(command) and command[0] in EXIT_COMMANDS
             changed = self.pending if is_exit else merge_directories(changed + self.pending + self.directories)
             self.pending = None
         elif changed != self.directories and terminator == "||":
@@ -1409,25 +1528,66 @@ def merge_directories(directories):
     return tuple(dict.fromkeys(directories))[:MAX_DIRECTORY_CANDIDATES + 1]
 
 
+def decoded_texts(segments, call, nesting):
+    texts = []
+    for segment in segments:
+        texts.extend(emitted_texts(segment.words, segment.input_texts))
+        if nesting >= MAX_NESTING:
+            continue
+        for nested_text in segment.nested_texts:
+            spend_budget(call, 1, len(nested_text))
+            texts.extend(decoded_texts(CommandParser(nested_text).parse(), call, nesting + 1))
+    return texts
+
+
+def member_programs(command):
+    if not command:
+        return set()
+    programs = {command[0]}
+    if command[0] in CONTAINER_TOOLS:
+        programs.update(os.path.basename(word) for word in command[1:])
+    return programs
+
+
+def raw_texts(segments):
+    return [text for segment in segments for text in segment.words + segment.input_texts + segment.nested_texts]
+
+
+def check_sql(segments, call):
+    if any(is_destructive_sql(text) for text in raw_texts(segments) + decoded_texts(segments, call, 0)):
+        raise Blocked("destructive SQL sent to a database client")
+
+
+def check_secrets(segments):
+    if any(SECRET_FILE.search(text) for text in raw_texts(segments)):
+        raise Blocked("a network tool in the same pipeline as a secret file")
+
+
 def check_pipeline(members):
-    readers = [position for position, (_, command, _) in enumerate(members) if reads_script_from_stdin(command)]
-    if readers:
-        reader_call = members[readers[-1]][2]
-        for earlier, _, _ in members[:readers[-1]]:
+    upstream_end = 0
+    consumers = {}
+    for position, (segment, command, member_call) in enumerate(members):
+        programs = member_programs(command)
+        if reads_script_from_stdin(command):
+            consumers["reader"] = (position, upstream_end)
+        if programs & DB_CLIENTS:
+            check_sql([segment], member_call)
+            consumers["database"] = (position, upstream_end)
+        if programs & NETWORK_TOOLS:
+            check_secrets([segment])
+            consumers["network"] = (position, upstream_end)
+        if segment.terminator in PIPE_TERMINATORS:
+            upstream_end = position + 1
+    upstream = {kind: [segment for segment, _, _ in members[:end]] for kind, (_, end) in consumers.items()}
+    if "reader" in consumers:
+        reader_call = members[consumers["reader"][0]][2]
+        for earlier in upstream["reader"]:
             for text in emitted_texts(earlier.words, earlier.input_texts):
                 analyze_text(text, reader_call.derive(nesting=reader_call.nesting + 1, segment=None))
-    programs = set()
-    texts = []
-    for segment, command, _ in members:
-        if command:
-            programs.add(command[0])
-            if command[0] in CONTAINER_TOOLS:
-                programs.update(os.path.basename(word) for word in command[1:])
-        texts.extend(segment.words + segment.input_texts + segment.nested_texts)
-    if programs & DB_CLIENTS and any(is_destructive_sql(text) for text in texts):
-        raise Blocked("destructive SQL sent to a database client")
-    if programs & NETWORK_TOOLS and any(SECRET_FILE.search(text) for text in texts):
-        raise Blocked("a network tool in the same pipeline as a secret file")
+    if "database" in consumers:
+        check_sql(upstream["database"], members[consumers["database"][0]][2])
+    if "network" in consumers:
+        check_secrets(upstream["network"])
 
 
 def analyze_text(text, call):
@@ -1444,15 +1604,16 @@ def analyze_text(text, call):
     for index in range(len(segments) - 1, -1, -1):
         terminator = segments[index].terminator
         is_background[index] = terminator == "&" or (terminator in AND_OR_JOINERS and is_background[index + 1])
-    states = [DirectoryState(0, (call.cwd,))]
+    states = [DirectoryState((call.cwd,))]
     pipelines = {}
     for index, segment in enumerate(segments):
         del states[segment.depth + 1:]
         while len(states) <= segment.depth:
-            states.append(DirectoryState(None, states[-1].directories))
+            states.append(DirectoryState(states[-1].directories))
+        if segment.reset_from is not None:
+            for depth in range(max(segment.reset_from, 1), segment.depth + 1):
+                states[depth] = DirectoryState(states[depth - 1].directories)
         state = states[segment.depth]
-        if state.group != segment.group:
-            state = states[segment.depth] = DirectoryState(segment.group, states[segment.depth - 1].directories)
         if len(state.directories) > MAX_DIRECTORY_CANDIDATES:
             raise Blocked("too many directory changes that may fail to check")
         commands = []
@@ -1465,9 +1626,10 @@ def analyze_text(text, call):
                 check_write_target(target, local)
             command = analyze_words(segment.words, local)
             commands.append(command)
-            pipelines.setdefault((segment.pipeline, position), []).append((segment, command, local))
+            pipelines.setdefault((segment.stream, position), []).append((segment, command, local))
         is_subshell = pipeline_sizes[segment.pipeline] > 1 or is_background[index]
-        state.advance([] if is_subshell else commands[0], segment.terminator, call.is_cdpath_set)
+        command = [] if is_subshell else commands[0]
+        state.advance(command, segment.terminator, call.is_cdpath_set, not segment.write_targets)
     for members in pipelines.values():
         check_pipeline(members)
 
