@@ -23,8 +23,8 @@ The PR is **clean** when all of these hold on the current head SHA:
 
 1. **Checks are green.** The required checks are the contexts in the base branch's rulesets and classic protection. A required context with no check on the head is pending. When nothing is required, every check counts. A check in bucket `pass` or `skipping` is green, `fail` or `cancel` is red, anything else is pending. No check on the head at all is pending when the base branch's latest commit has check runs, and green when it has none.
 2. **No unresolved review threads, except threads parked as NEEDS-INPUT.** Rule 5 keeps those from counting as clean.
-3. **Every review is handled.** A review with a body or inline comments is handled once a `fix-pr-review` run took its `#pullrequestreview-<id>` URL, and a review with neither needs no handling. CodeRabbit puts nitpicks and outside-diff findings in the review body, so thread state alone misses them. A review submitted before the watch start on a commit older than the starting head counts as handled, and its open threads that are not parked still keep rule 2 from holding. A review on the starting head itself still needs a run.
-4. **Every expected bot has reviewed this head.** A bot is expected when it has reviews on two or more distinct commits, or when it is `coderabbitai[bot]` and has reviewed or commented on the PR. Other bots that only comment, such as deploy previews, are never expected. It is caught up when its latest review's `commit_id` equals the head SHA, or when a check run from its app passed on the head. A bot that reviews only once, such as Copilot, counts through rules 2 and 3 alone.
+3. **Every review is handled.** A review with a body or inline comments is handled once a `fix-pr-review` run took its `#pullrequestreview-<id>` URL, and a review with neither needs no handling. Neither does a review with an empty body whose inline comments all set `in_reply_to_id`, which is what GitHub creates for every thread reply, the watch's own fix replies included. A reply in an unresolved thread already falls under rule 2. A reply from a `User` account other than the watch's own in a resolved thread goes in the report, because `fix-pr-review` reads only unresolved threads. CodeRabbit puts nitpicks and outside-diff findings in the review body, so thread state alone misses them. A review submitted before the watch start on a commit older than the starting head counts as handled, and its open threads that are not parked still keep rule 2 from holding. A review on the starting head itself still needs a run.
+4. **Every expected bot has reviewed this head.** A bot is expected when it has reviews on two or more distinct commits, or when it is `coderabbitai[bot]` and has reviewed or commented on the PR. Other bots that only comment, such as deploy previews, are never expected. It is caught up when its latest review that is not reply-only, as rule 3 defines it, has a `commit_id` equal to the head SHA, or when a check run from its app passed on the head. A bot that reviews only once, such as Copilot, counts through rules 2 and 3 alone.
 5. **Nothing is parked.** No `fix-pr-review` item sits as NEEDS-INPUT.
 
 ```bash
@@ -32,13 +32,15 @@ gh api repos/<owner>/<repo>/rules/branches/<base> -q '.[] | select(.type == "req
 gh api repos/<owner>/<repo>/branches/<base>/protection/required_status_checks -q '.contexts[]'
 gh pr checks <pr> --json name,bucket,link
 gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate \
-  -q '.[] | [.id, .user.login, .user.type, .commit_id, .submitted_at, .state, .html_url] | @tsv'
+  -q '.[] | [.id, .user.login, .user.type, .commit_id, .submitted_at, .state, (.body | length), .html_url] | @tsv'
+gh api user -q .login
+gh api repos/<owner>/<repo>/pulls/<n>/comments --paginate -q '.[] | [.pull_request_review_id, (.in_reply_to_id // "")] | @tsv'
 gh api repos/<owner>/<repo>/issues/<n>/comments --paginate -q '.[] | select(.user.type == "Bot") | [.user.login, .updated_at, (.body | test("review (skipped|paused)|rate limit"; "i"))] | @tsv'
 gh api repos/<owner>/<repo>/commits/<sha>/check-runs --paginate -q '.check_runs[] | [.app.slug, .name, .status, .conclusion] | @tsv'
 gh api graphql -f query='query($o:String!,$r:String!,$n:Int!,$after:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(first:1){nodes{url pullRequestReview{databaseId} author{login}}}}}}}}' -F o=<owner> -F r=<repo> -F n=<n>
 ```
 
-A 404 from the protection call means no classic protection. Page the thread query with `-F after=<endCursor>` while `hasNextPage` is true.
+A 404 from the protection call means no classic protection. Run the check-runs query with `<sha>` set to the head for rule 4, and set to `<base>` for rule 1's no-checks case, since the commits endpoint accepts a branch name. Page the thread query with `-F after=<endCursor>` while `hasNextPage` is true.
 
 ## 3. One round
 
@@ -59,7 +61,7 @@ When a delegate stops without finishing, go to step 6 with its report. That cove
 
 **In T3 Code**, after the first round call `watch_pull_request` once with the PR URL and `until: "merged"`, so the thread stays Working until step 6 unwatches it. The watch stays on across wakes, so never call it again on a wake. T3 wakes the thread when a check fails, required checks pass, someone comments or reviews, the branch conflicts, or the PR merges or closes. A wake is news, not a verdict. Run the round and check the stop rule yourself. Never write a `sleep` or polling loop, and never use Monitor or ScheduleWakeup for this wait. When T3 says it stopped watching because it could not read the PR, check `gh api rate_limit --jq .resources.graphql` before watching again, and never re-watch in a tight loop.
 
-**On every other host**, there is no watcher to wake the thread, so run one round only. Run `gh pr checks <pr> --watch --fail-fast` as a background command and wait for it through the host's background wait. Run `fix-ci` if it went red, then one `fix-pr-review` pass over the unhandled reviews and open threads. Then report which expected bots have not reviewed the head yet and stop.
+**On every other host**, there is no watcher to wake the thread, so run one round only. Run `gh pr checks <pr> --watch --fail-fast` as a background command and wait for it through the host's background wait. Run `fix-ci` if it went red, then run step 3's review case once, one `fix-pr-review` per unhandled review URL and per open, unparked thread outside those reviews, while at least 1 push remains. Then report which expected bots have not reviewed the head yet and stop.
 
 ## 5. Base drift
 
@@ -91,6 +93,6 @@ Chat only, in this order:
 
 1. The stop reason and the PR link.
 2. One line per round: what triggered it, the review IDs it handled, what was fixed, and the commit SHA it pushed, or `no push`.
-3. Every thread closed without a code change, dismissed or deferred, with its link and reason.
+3. Every thread closed without a code change, dismissed or deferred, with its link and reason, and every reply a `User` account other than the watch's own left in a resolved thread.
 4. Parked questions, one per line with its thread link.
 5. A `BEHIND` note when the branch trails its base, and the final check state with run links.
