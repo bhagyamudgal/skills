@@ -74,6 +74,7 @@ Every row below is one installable skill (`skills/<name>/SKILL.md`, which is wha
 | `review-pr` | Deep anti-slop review of a GitHub PR with critic-pass filtering, persistent multi-round state, and automatic GitHub submission; self-authored PRs receive the same assessment as a comment |
 | `fix-pr-review` | Triage and fix CodeRabbit / `review-pr` findings, then reply + resolve PR conversations |
 | `fix-ci` | Fix a red check on any PR. Read the failing log first, rerun a flake at most once per run counting earlier attempts, stop when the base is red too, fix forward without force-push or a weakened check, run `done`, push behind a `preflight-mutations` card, and stop after two rounds |
+| `watch-pr` | Keep an open PR bound until CI is green, no review thread is open, and every re-reviewing bot has reviewed the head. Each wake routes threads to `fix-pr-review` and red checks to `fix-ci`, merges the base on a conflict, stops at five pushes, and never merges |
 | `audit-ticket` | Audit a stale GitHub issue against current code, giving per-requirement verdicts with file:line evidence that is re-checked before printing, then update, sunset, or split it |
 | `fix-ts-errors` | Fix TypeScript errors and loop the **workspace** type-check until it exits 0. A file whose squiggles cleared is not green |
 | `grill-me` | Interview-style stress-test of a plan, one decision at a time. A printed claim ledger then checks every fact the decisions rest on and marks each one holds, corrected or unverified, a fresh agent rechecks the decision-critical ones when the host has an agent tool, and a challenge pass attacks the plan for false premises, regressions and gaps. No "grill complete" until every decision has an answer and every claim has a result, unless the user stops it early. Stopping early prints the ledger with unchecked rows marked unverified and lists what was left unfinished |
@@ -124,6 +125,7 @@ Several skills use progressive disclosure. `SKILL.md` holds the spine, and branc
 /review-pr <pr-url>  # Review a GitHub PR (or several at once in batch mode)
 /fix-pr-review       # Triage and apply CodeRabbit / review-pr findings
 /fix-ci <pr-url>     # Fix a red CI check on a PR, two rounds at most
+/watch-pr <pr-url>   # Loop CI and review rounds on a PR until it is clean, five pushes at most
 /audit-ticket <n>    # Audit a stale issue against current code, then update or sunset it
 /fix-ts-errors       # Fix TypeScript errors, loop until the workspace check is green
 /browser-qa          # Drive a UI flow in a real browser, or run endpoint QA with tabulated results
