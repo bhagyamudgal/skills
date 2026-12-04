@@ -168,7 +168,7 @@ The first command must succeed, the merge list must be empty, and the ordered fi
 
 The post-publication card ends with the `Left after this merges:` line from `file-pr`'s publication evidence, placed after the evidence index and copied unchanged. `done` never derives it. When the evidence holds no such line, the card ends with `Left after this merges: not recorded by file-pr`.
 
-When this post-publication run follows `file-pr`, hand the PR to `watch-pr`, which waits for CI and outside reviewers and applies the two rules below on every round. When `watch-pr` already drives this PR, as when a run it started reaches this point, return to it and leave both rules to it.
+When this post-publication run follows `file-pr`, hand the PR to `watch-pr`, which waits for CI and outside reviewers and applies the two rules below on every round. When `watch-pr` still watches this PR, as when a run it started mid-round reaches this point, return to it and leave both rules to it. When `watch-pr` stopped clean and resumed this run, or started it on the merged head, skip the handoff and continue to the content seal below.
 
 New unresolved review threads or review-body findings on the PR, including ones a PR-watch update reports, go through `fix-pr-review` with the review or discussion URL (`#pullrequestreview-` or `#discussion_r`), not the bare PR URL. This post-publication handoff authorizes `fix-pr-review` to execute. Never edit, reply to, or resolve them inline. A thread left open as NEEDS-INPUT keeps the card from final `ready`.
 
