@@ -109,14 +109,16 @@ GIT_COMMAND_CONFIG = re.compile(
     re.IGNORECASE,
 )
 GIT_HARMLESS_CONFIG_VALUES = {
-    "", "cat", "less", "more", "true", "false", ":", "0", "1", "yes", "no", "on", "off", "never",
+    "", "cat", "less", "more", "true", "false", ":", "0", "1", "yes", "no", "on", "off", "never", "/dev/null",
 }
 GIT_SAFE_PAGERS = {"cat", "less", "more"}
-GIT_PAGER_FLAG = re.compile(r"^-[A-NP-Za-np-z]+$")
+GIT_PAGER_FLAG = re.compile(r"^-[FRSXKimMNQ]+$")
 SHELL_METACHARACTERS = re.compile(r"[;&|$`<>(){}\\'\"\n*?\[]")
-GIT_CONFIG_ENVIRONMENT = re.compile(r"^GIT_CONFIG_(?:PARAMETERS|KEY_\d+)=")
+GIT_CONFIG_ENVIRONMENT = re.compile(r"^GIT_CONFIG_(?:PARAMETERS|KEY_\d+)\+?=")
 GIT_COMMAND_ENVIRONMENT = re.compile(
-    r"^GIT_(?:SSH_COMMAND|SSH|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|ALLOW_PROTOCOL)=(.*)$", re.DOTALL
+    r"^(?:GIT_(?:SSH_COMMAND|SSH|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|ALLOW_PROTOCOL"
+    r"|CONFIG|CONFIG_GLOBAL|CONFIG_SYSTEM|EXEC_PATH|TEMPLATE_DIR)|PAGER|LESSOPEN|LESSCLOSE)\+?=(.*)$",
+    re.DOTALL
 )
 GIT_COMMAND_OPTIONS = ("--upload-pack", "--receive-pack", "--exec")
 GIT_MIRROR_CONFIG = re.compile(r"^remote\.[^.]+\.mirror$", re.IGNORECASE)
@@ -806,7 +808,7 @@ def is_harmless_git_value(value):
     words = value.split()
     if not words or SHELL_METACHARACTERS.search(value):
         return False
-    return os.path.basename(words[0]) in GIT_SAFE_PAGERS and all(GIT_PAGER_FLAG.match(word) for word in words[1:])
+    return words[0] in GIT_SAFE_PAGERS and all(GIT_PAGER_FLAG.match(word) for word in words[1:])
 
 
 def is_git_command_option(option, subcommand):
