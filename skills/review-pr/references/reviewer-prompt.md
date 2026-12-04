@@ -13,7 +13,7 @@ You end your output with the run-level closing block that file specifies.
 <GROUND_TRUTH>
 
 ## Prior multi-round state, already closed
-Read `<TIMELINE_FILE>`: findings resolved or dismissed in earlier review rounds stay closed unless the diff shows the resolving code was reverted. It lists id, file, enclosing_symbol, rule_class, status, round_resolved, and dismissal_reason per finding.
+Read `<TIMELINE_FILE>`: findings resolved or dismissed in earlier review rounds stay closed unless the diff shows the resolving code was reverted. It lists id, file, enclosing_symbol, rule_class, status, round_resolved, and dismissal_reason per finding. Threads it marks `accepted` or `pending-prerequisite` stay closed too: a pending prerequisite, such as a migration a maintainer generates before merge, is tracked by main and is not a finding.
 
 ## PR
 URL: <url>

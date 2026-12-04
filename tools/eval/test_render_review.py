@@ -561,12 +561,12 @@ class ValidationTest(unittest.TestCase):
     def test_approve_with_introduced_finding_is_rejected(self):
         review = example()
         review["verdict"] = "approve"
-        self.assertIn("verdict must be request-changes while any introduced finding survives", render_review.validate(review))
+        self.assertIn(render_review.VERDICT_RULES["request-changes"], render_review.validate(review))
 
     def test_blockers_with_introduced_findings_are_rejected(self):
         review = example()
         review["blockers"] = [render_review.ENTRY_SHAPES["blockers"]]
-        self.assertIn("blockers apply only when no introduced finding survives", render_review.validate(review))
+        self.assertIn("blockers apply only when no blocking introduced finding survives", render_review.validate(review))
 
     def test_resolved_entry_needs_its_keys(self):
         review = example()
@@ -641,7 +641,7 @@ class MainTest(unittest.TestCase):
 
     def test_valid_review_writes_every_file(self):
         self.assertEqual(self.run_main(example())[0::2],
-                         (0, ["file_level.json", "ids.json", "line_comments.json", "monolithic.md", "replies.json", "summary.md"]))
+                         (0, ["file_level.json", "ids.json", "line_comments.json", "monolithic.md", "outcome.json", "replies.json", "summary.md"]))
 
     def test_invalid_review_writes_nothing(self):
         review = example()
@@ -738,6 +738,104 @@ class MainTest(unittest.TestCase):
         self.fetch.side_effect = render_review.review_state.StateError("gh pr view 123 --repo acme/shop failed: offline")
         code, err, files = self.run_main(example())
         self.assertEqual((code, "cannot check --round against the PR" in err, files), (2, True, []))
+
+
+def prerequisite(**overrides):
+    return {**render_review.ENTRY_SHAPES["prerequisites"], **overrides}
+
+
+def outcome_review(verdict, approved=False, **fields):
+    review = example()
+    review.update({"verdict": verdict, "findings": [], "senior_approval": {"approved": approved, "reason": "Only the migration is left."}, **fields})
+    return review
+
+
+class OutcomeTest(unittest.TestCase):
+    def test_non_blocking_finding_alone_is_approve_with_warnings(self):
+        review = outcome_review("approve-with-warnings", approved=True, findings=[finding(blocking=False)])
+        self.assertEqual(render_review.validate(review), [])
+
+    def test_non_blocking_finding_rejects_request_changes(self):
+        review = outcome_review("request-changes", findings=[finding(blocking=False)])
+        self.assertIn("verdict must be approve-with-warnings when only non-blocking findings or pending prerequisites remain",
+                      render_review.validate(review))
+
+    def test_introduced_finding_must_say_whether_it_blocks(self):
+        review = example()
+        del review["findings"][0]["blocking"]
+        self.assertIn("findings[0].blocking must be true or false", render_review.validate(review))
+
+    def test_pending_prerequisite_is_approve_with_warnings_not_request_changes(self):
+        review = outcome_review("request-changes", prerequisites=[prerequisite()])
+        self.assertIn("verdict must be approve-with-warnings when only non-blocking findings or pending prerequisites remain",
+                      render_review.validate(review))
+
+    def test_merge_critical_prerequisite_holds_senior_approval(self):
+        review = outcome_review("approve-with-warnings", approved=True, prerequisites=[prerequisite()])
+        self.assertIn("senior_approval.approved must be false while a merge-critical prerequisite is pending", render_review.validate(review))
+
+    def test_merge_critical_prerequisite_holds_the_github_approval(self):
+        outputs = render(outcome_review("approve-with-warnings", prerequisites=[prerequisite()]))
+        self.assertEqual(outputs["outcome.json"], {"verdict": "approve-with-warnings", "approval_held": True})
+
+    def test_non_critical_prerequisite_keeps_the_github_approval(self):
+        outputs = render(outcome_review("approve-with-warnings", approved=True, prerequisites=[prerequisite(merge_critical=False)]))
+        self.assertEqual(outputs["outcome.json"], {"verdict": "approve-with-warnings", "approval_held": False})
+
+    def test_prerequisites_block_leads_the_body(self):
+        summary = render(outcome_review("approve-with-warnings", prerequisites=[prerequisite()]))["summary.md"]
+        self.assertLess(summary.index("⚠️ MUST BE COMPLETED BEFORE MERGING"), summary.index("**Goal**"))
+        self.assertIn("- Generate and commit the database migration, owned by maintainer-login. Acknowledged at `schema/order.ts:30`, still pending at `0123456`.", summary)
+
+    def test_held_approval_says_the_code_is_otherwise_approved(self):
+        summary = render(outcome_review("approve-with-warnings", prerequisites=[prerequisite()]))["summary.md"]
+        self.assertIn("The code is otherwise approved. The formal approval follows once every merge-critical item above lands.", summary)
+
+    def test_verdict_line_keeps_the_rerun_parser_fields(self):
+        summary = render(outcome_review("approve-with-warnings", prerequisites=[prerequisite()]))["summary.md"]
+        self.assertEqual(verdict_line_fields(summary)[:3], ["⚠️", "approve-with-warnings", "|"])
+
+    def test_clarification_without_blockers_is_needs_clarification(self):
+        review = outcome_review("needs-clarification", clarifications=[render_review.ENTRY_SHAPES["clarifications"]])
+        self.assertEqual(render_review.validate(review), [])
+
+    def test_clarification_question_renders_in_its_own_section(self):
+        summary = render(outcome_review("needs-clarification", clarifications=[render_review.ENTRY_SHAPES["clarifications"]]))["summary.md"]
+        self.assertIn("### Needs clarification\n\n- `schema/order.ts:30`: Who generates the migration for this column, and before which step?", summary)
+
+    def test_blocking_finding_outranks_a_clarification(self):
+        review = example()
+        review["clarifications"] = [render_review.ENTRY_SHAPES["clarifications"]]
+        self.assertEqual(render_review.validate(review), [])
+
+    def test_clarification_rejects_approve_with_warnings(self):
+        review = outcome_review("approve-with-warnings", clarifications=[render_review.ENTRY_SHAPES["clarifications"]])
+        self.assertIn("verdict must be needs-clarification while a clarification is open and nothing blocks", render_review.validate(review))
+
+    def test_prerequisite_needs_its_fields(self):
+        review = outcome_review("approve-with-warnings", prerequisites=[{"action": "Generate the migration"}])
+        self.assertIn("prerequisites[0].owner is required", render_review.validate(review))
+        self.assertIn("prerequisites[0].merge_critical must be true or false", render_review.validate(review))
+
+    def test_standing_request_changes_is_named_when_this_run_comments(self):
+        review = outcome_review("needs-clarification", clarifications=[render_review.ENTRY_SHAPES["clarifications"]], standing_changes_requested=True)
+        self.assertIn("My earlier request-changes review still counts on GitHub until I approve.", render(review)["summary.md"])
+
+    def test_blockers_with_a_non_blocking_finding_list_the_blockers_and_keep_threads(self):
+        review = outcome_review("request-changes", findings=[finding(blocking=False)], blockers=[render_review.ENTRY_SHAPES["blockers"]])
+        outputs = render(review)
+        self.assertEqual(render_review.validate(review), [])
+        self.assertIn("Postcode is still trimmed twice.", outputs["summary.md"])
+        self.assertEqual(len(outputs["line_comments.json"]), 1)
+
+    def test_dash_in_prerequisite_text_is_rejected(self):
+        review = outcome_review("approve-with-warnings", prerequisites=[prerequisite(action="Generate the migration \u2014 before merge")])
+        self.assertIn("prerequisites[0].action contains an em or en dash outside backticks; use a period or a comma", render_review.validate(review))
+
+    def test_standing_request_changes_note_is_absent_on_approve(self):
+        review = clean_approve()
+        review["standing_changes_requested"] = True
+        self.assertNotIn("still counts on GitHub", render(review)["summary.md"])
 
 
 if __name__ == "__main__":

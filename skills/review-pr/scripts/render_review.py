@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Render every GitHub body a /review-pr run posts from one review JSON file.
 
-Writes summary.md, line_comments.json, file_level.json, monolithic.md, ids.json and
-replies.json into a new --out directory, and exits 2 with one line per problem on stderr when
+Writes summary.md, line_comments.json, file_level.json, monolithic.md, ids.json,
+replies.json and outcome.json into a new --out directory, and exits 2 with one line per problem on stderr when
 the input breaks the schema. Run with --example to print a valid input file.
 """
 
@@ -22,11 +22,13 @@ import review_state
 SEVERITIES = ["Critical", "Serious", "Moderate", "Minor"]
 SEVERITY_EMOJI = {"Critical": "🔴", "Serious": "🟠", "Moderate": "🟡", "Minor": "🔵"}
 SEVERITY_PREFIX = {"Critical": "C", "Serious": "S", "Moderate": "M", "Minor": "m"}
-VERDICT_EMOJI = {"approve": "✅", "request-changes": "❌"}
+VERDICT_EMOJI = {"approve": "✅", "approve-with-warnings": "⚠️", "request-changes": "❌", "needs-clarification": "❓"}
 ORIGINS = ["introduced", "pre-existing"]
 FINDING_REQUIRED = ["finding_id", "severity", "category", "issue", "explanation", "why", "fix", "inverse_risk", "class_sites"]
 RESOLVED_REQUIRED = ["label", "location", "issue", "round", "commit"]
 BLOCKER_REQUIRED = ["path", "author", "issue"]
+PREREQUISITE_REQUIRED = ["action", "owner", "location"]
+CLARIFICATION_REQUIRED = ["question", "location"]
 REPLY_TEXT_REQUIRED = {"accepted": ["location", "reason"], "correction": ["location", "quote", "evidence"], "needs-pointer": ["location"]}
 REPLY_TEXT_FIELDS = ["location", "reason", "quote", "evidence"]
 REPLY_DASH_CHECKED_FIELDS = ["location", "reason", "evidence"]
@@ -56,6 +58,7 @@ EXAMPLE = {
             "inverse_risk": "none, pure reorder",
             "class_sites": "1/3",
             "origin": "introduced",
+            "blocking": True,
         }
     ],
     "blockers": [],
@@ -70,6 +73,9 @@ ENTRY_SHAPES = {
     "replies": {"thread_id": "PRRT_kwDO123abc", "answers_comment_id": 2145678903, "kind": "accepted", "location": "address.ts:42",
                 "reason": "The caller at `address.ts:30` already rejects a blank country, as the reply points out."},
     "answered": {"comment_id": 2145678801, "kind": "needs-pointer"},
+    "prerequisites": {"action": "Generate and commit the database migration", "owner": "maintainer-login",
+                      "location": "schema/order.ts:30", "merge_critical": True},
+    "clarifications": {"question": "Who generates the migration for this column, and before which step?", "location": "schema/order.ts:30"},
 }
 
 
@@ -173,6 +179,10 @@ def text_fields(review):
     for index, item in enumerate(review.get("resolved") or []):
         for field in ["location", "issue"]:
             yield f"resolved[{index}].{field}", item.get(field)
+    for key, fields in [("prerequisites", PREREQUISITE_REQUIRED), ("clarifications", CLARIFICATION_REQUIRED)]:
+        for index, item in enumerate(review.get(key) or []):
+            for field in fields:
+                yield f"{key}[{index}].{field}", item.get(field)
     for index, reply in enumerate(review.get("replies") or []):
         for field in REPLY_DASH_CHECKED_FIELDS:
             yield f"replies[{index}].{field}", reply.get(field)
@@ -213,6 +223,8 @@ def finding_problems(index, finding):
         problems.append(f"{label} is pre-existing and needs blame (short commit SHA)")
     if "\n" in str(finding.get("issue", "")):
         problems.append(f"{label}.issue must be one line")
+    if is_introduced(finding) and not isinstance(finding.get("blocking"), bool):
+        problems.append(f"{label}.blocking must be true or false")
     if "thread_id" in finding and not is_thread_id(finding["thread_id"]):
         problems.append(f"{label}.thread_id must be the PRRT_ node ID of the disputed thread it keeps")
     return problems
@@ -280,23 +292,59 @@ def answered_problems(review):
     return problems
 
 
-def verdict_problems(review):
+def is_blocking(finding):
+    return is_introduced(finding) and finding.get("blocking") is True
+
+
+def has_held_approval(review):
+    return any(item.get("merge_critical") is True for item in review.get("prerequisites") or [])
+
+
+def is_approval_held(review):
+    return review.get("verdict") == "approve-with-warnings" and has_held_approval(review)
+
+
+def expected_verdict(review):
     findings = review.get("findings") or []
-    introduced = any(is_introduced(finding) for finding in findings)
+    if any(is_blocking(finding) for finding in findings) or review.get("blockers"):
+        return "request-changes"
+    if review.get("clarifications"):
+        return "needs-clarification"
+    if review.get("prerequisites") or any(is_introduced(finding) for finding in findings):
+        return "approve-with-warnings"
+    return "approve"
+
+
+VERDICT_RULES = {
+    "request-changes": "verdict must be request-changes while any blocking introduced finding survives or blockers are listed",
+    "needs-clarification": "verdict must be needs-clarification while a clarification is open and nothing blocks",
+    "approve-with-warnings": "verdict must be approve-with-warnings when only non-blocking findings or pending prerequisites remain",
+    "approve": "verdict must be approve when no finding, blocker, prerequisite, or clarification remains",
+}
+
+
+def verdict_problems(review):
+    blocking = any(is_blocking(finding) for finding in review.get("findings") or [])
     blockers = review.get("blockers") or []
-    verdict = review.get("verdict")
     approved = (review.get("senior_approval") or {}).get("approved")
+    expected = expected_verdict(review)
     problems = []
-    if introduced and verdict != "request-changes":
-        problems.append("verdict must be request-changes while any introduced finding survives")
-    if blockers and introduced:
-        problems.append("blockers apply only when no introduced finding survives")
-    if blockers and verdict != "request-changes":
-        problems.append("verdict must be request-changes while blockers are listed")
-    if not introduced and not blockers and verdict != "approve":
-        problems.append("verdict must be approve when no introduced finding or blocker remains")
-    if approved is True and (introduced or blockers):
-        problems.append("senior_approval.approved must be false while a finding or blocker remains")
+    if review.get("verdict") != expected:
+        problems.append(VERDICT_RULES[expected])
+    if blockers and blocking:
+        problems.append("blockers apply only when no blocking introduced finding survives")
+    if approved is True and expected in ("request-changes", "needs-clarification"):
+        problems.append("senior_approval.approved must be false while a blocking finding, blocker, or clarification remains")
+    if approved is True and has_held_approval(review):
+        problems.append("senior_approval.approved must be false while a merge-critical prerequisite is pending")
+    return problems
+
+
+def entry_problems(review, key, required):
+    problems = []
+    for index, entry in enumerate(review.get(key) or []):
+        problems.extend(f"{key}[{index}].{field} is required" for field in required if not is_text(entry.get(field)))
+        problems.extend(f"{key}[{index}].{field} must be one line" for field in required if "\n" in str(entry.get(field, "")))
     return problems
 
 
@@ -308,13 +356,15 @@ def validate(review):
     problems.extend(f"{path} contains '{MARKER_PREFIX}'; only the renderer writes review-pr markers, so paraphrase the quoted text"
                     for path in marker_paths(review))
     if "_entry_shapes" in review:
-        problems.append("remove _entry_shapes; it only shows the blockers, resolved, replies and answered entry shapes")
+        problems.append("remove _entry_shapes; it only shows the entry shapes")
     if not isinstance(review.get("verdict"), str) or review.get("verdict") not in VERDICT_EMOJI:
         problems.append(f"verdict must be one of {sorted(VERDICT_EMOJI)}")
     approval = review.get("senior_approval")
     if not isinstance(approval, dict) or not isinstance(approval.get("approved"), bool) or not is_text(approval.get("reason")):
         problems.append("senior_approval needs approved (true or false) and reason")
-    for key in ["findings", "blockers", "resolved", "replies", "answered"]:
+    if "standing_changes_requested" in review and not isinstance(review["standing_changes_requested"], bool):
+        problems.append("standing_changes_requested must be true or false")
+    for key in ["findings", "blockers", "resolved", "replies", "answered", "prerequisites", "clarifications"]:
         entries = review.get(key, [])
         if not isinstance(entries, list):
             problems.append(f"{key} must be a list")
@@ -326,13 +376,15 @@ def validate(review):
         problems.extend(finding_problems(index, finding))
     ids = [finding.get("finding_id") for finding in review["findings"]]
     problems.extend(f"finding_id {finding_id} appears more than once" for finding_id in sorted({i for i in ids if ids.count(i) > 1 and isinstance(i, str)}))
-    for index, blocker in enumerate(review.get("blockers") or []):
-        problems.extend(f"blockers[{index}].{field} is required" for field in BLOCKER_REQUIRED if not is_text(blocker.get(field)))
-        problems.extend(f"blockers[{index}].{field} must be one line" for field in BLOCKER_REQUIRED if "\n" in str(blocker.get(field, "")))
-        if not is_line(blocker.get("line")):
-            problems.append(f"blockers[{index}].line must be a whole number of at least 1, or null")
+    problems.extend(entry_problems(review, "blockers", BLOCKER_REQUIRED))
+    problems.extend(f"blockers[{index}].line must be a whole number of at least 1, or null"
+                    for index, blocker in enumerate(review.get("blockers") or []) if not is_line(blocker.get("line")))
     for index, item in enumerate(review.get("resolved") or []):
         problems.extend(f"resolved[{index}].{field} is required" for field in RESOLVED_REQUIRED if item.get(field) in (None, ""))
+    problems.extend(entry_problems(review, "prerequisites", PREREQUISITE_REQUIRED))
+    problems.extend(f"prerequisites[{index}].merge_critical must be true or false"
+                    for index, entry in enumerate(review.get("prerequisites") or []) if not isinstance(entry.get("merge_critical"), bool))
+    problems.extend(entry_problems(review, "clarifications", CLARIFICATION_REQUIRED))
     problems.extend(replies_problems(review))
     problems.extend(kept_thread_problems(review))
     problems.extend(answered_problems(review))
@@ -426,9 +478,10 @@ def findings_section(review, routed, details_line):
     sections = ["### Findings"]
     if introduced:
         sections.append(finding_table(introduced))
-    elif blockers:
-        sections.append("No new findings. These open threads still block this PR:\n\n" + blocker_table(blockers))
-    else:
+    if blockers:
+        lead = "These open threads still block this PR:" if introduced else "No new findings. These open threads still block this PR:"
+        sections.append(f"{lead}\n\n" + blocker_table(blockers))
+    if not introduced and not blockers:
         sections.append("No findings.")
     if pre_existing:
         sections.append("### Pre-existing\n\n" + finding_table(pre_existing))
@@ -463,6 +516,32 @@ def answered_marker(review):
     return "<!-- review-pr:answered " + " ".join(f"{comment_id}={kinds[comment_id]}" for comment_id in sorted(kinds)) + " -->"
 
 
+def prerequisites_section(review, head_sha):
+    items = review.get("prerequisites") or []
+    if not items:
+        return None
+    lines = [f"- {item['action']}, owned by {item['owner']}. Acknowledged at `{item['location']}`, still pending at `{head_sha[:7]}`."
+             for item in items]
+    section = "⚠️ MUST BE COMPLETED BEFORE MERGING\n\n" + "\n".join(lines)
+    if is_approval_held(review):
+        section += "\n\nThe code is otherwise approved. The formal approval follows once every merge-critical item above lands."
+    return section
+
+
+def clarifications_section(review):
+    items = review.get("clarifications") or []
+    if not items:
+        return None
+    return "### Needs clarification\n\n" + "\n".join(f"- `{item['location']}`: {item['question']}" for item in items)
+
+
+def standing_note(review):
+    commenting = review["verdict"] == "needs-clarification" or is_approval_held(review)
+    if review.get("standing_changes_requested") is True and commenting:
+        return "My earlier request-changes review still counts on GitHub until I approve."
+    return None
+
+
 def summary_body(review, routed, meta, details_line):
     approval = review["senior_approval"]
     verdict = review["verdict"]
@@ -473,7 +552,9 @@ def summary_body(review, routed, meta, details_line):
         f"**Senior engineer approval**: {'✅ Yes' if approval['approved'] else '❌ No'}, {approval['reason']}",
     ]
     lead = f"**Goal**: {review['goal']}\n**Summary**: {review['summary']}"
-    body = "\n".join(head) + "\n\n" + lead + "\n\n" + findings_section(review, routed, details_line)
+    opening = [part for part in [prerequisites_section(review, meta["head_sha"]), standing_note(review), lead] if part]
+    middle = [part for part in [clarifications_section(review), findings_section(review, routed, details_line)] if part]
+    body = "\n".join(head) + "\n\n" + "\n\n".join(opening + middle)
     replies = review.get("replies") or []
     parts = [body, answers_section(replies, meta["head_sha"]) if replies else None, answered_marker(review)]
     return "\n\n".join(part for part in parts if part)
@@ -501,7 +582,7 @@ def reply_body(reply, head_sha, kept_finding=None):
 
 def render(review, diff_text, meta):
     diff_files = parse_diff(diff_text)
-    body_only = bool(review.get("blockers"))
+    body_only = bool(review.get("blockers")) and not any(is_introduced(finding) for finding in review.get("findings") or [])
     routed = [(finding, route(finding, diff_files, body_only)) for finding in assign_labels(review.get("findings") or [])]
     kept = {finding["thread_id"]: finding for finding, _ in routed if finding.get("thread_id")}
     return {
@@ -514,6 +595,7 @@ def render(review, diff_text, meta):
         "ids.json": [{"finding_id": finding["finding_id"], "label": finding["label"], "tier": tier,
                       "file": finding.get("file"), "line": finding.get("line"),
                       **({"thread_id": finding["thread_id"]} if tier == "existing" else {})} for finding, tier in routed],
+        "outcome.json": {"verdict": review["verdict"], "approval_held": is_approval_held(review)},
         "replies.json": [{"thread_id": reply["thread_id"], "answers_comment_id": reply["answers_comment_id"], "kind": reply["kind"],
                           "body": reply_body(reply, meta["head_sha"], kept.get(reply["thread_id"]) if reply["kind"] == "correction" else None)}
                          for reply in review.get("replies") or []],

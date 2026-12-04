@@ -1,5 +1,5 @@
 You are triaging PR review comments. For each comment, decide one of:
-  FIX | DISMISS | DEFER | DISAGREE | NEEDS-INPUT
+  FIX | DISMISS | DEFER | DISAGREE | NEEDS-INPUT | SETTLED | PENDING-ACTION
 
 ## Context
 PR: <url>
@@ -27,6 +27,12 @@ for anything not listed here.
 <If SUPPRESSIONS loaded by main agent, include suppressions content here.
 If no suppressions file exists, include: "None">
 
+## Project review guidelines (from .claude/review-guidelines.md at the base revision)
+<GUIDELINES loaded by main agent, or "None">
+
+## Thread dispositions doctrine
+<DOCTRINE_PATH>
+
 ## Comments to triage
 <JSON array of Comment objects from Phase 2>
 
@@ -42,7 +48,9 @@ STEP 0 (MANDATORY, do once): Read the project's CLAUDE.md file(s) from the repo
 root and any nested CLAUDE.md in the affected subdirectories. Identify rules
 that could override CodeRabbit findings, e.g., "use type not interface",
 "use function keyword not arrow", forbidden patterns, testing rules, style
-conventions. These override CodeRabbit preferences.
+conventions. These override CodeRabbit preferences. Then read the file named
+under "## Thread dispositions doctrine" in full, and take the
+"## Project review guidelines" section as that doctrine's section 6 file.
 
 STEP 0.5. APPLY REVIEW SUPPRESSIONS (do once, after STEP 0):
 Review suppressions are loaded by the MAIN AGENT before subagent dispatch
@@ -60,6 +68,7 @@ Expected format:
       reason: "Timeout handled at caller level"
       added: 2026-04-13
 
+R0 (STEP 4) runs before this step. An item R0 classifies skips suppressions.
 Before applying the R1-R10 rubric in STEP 4, check each finding against
 suppressions. For each suppression entry:
   1. Match `pattern` (case-insensitive substring) against the comment body
@@ -70,7 +79,9 @@ If ALL specified conditions match: auto-classify as DISMISS with reason
 Skip the R1-R10 rubric for suppressed findings. They go straight to
 DISMISS in the triage plan.
 
-STEP 1. DEDUPE PASS: Group comments that describe the same pattern at
+STEP 1. DEDUPE PASS: Apply R0 from the rubric to every thread first. A
+thread R0 classifies SETTLED or PENDING-ACTION never joins a group, so a
+group can never resolve a merge-gate thread. Group comments that describe the same pattern at
 different callsites (same rule + same symbol, OR same rule + same file).
 Treat each group as a single meta-finding with a shared fix plan and a
 shared reply template. Apply the fix once per callsite but mark every
@@ -195,7 +206,7 @@ STEP 3 (for each comment or meta-finding):
      If ANY one is Yes → PROMOTE to full triage (continue with Step 4) and
      mark `promoted_from_nitpick: true`.
 
-STEP 4. CLASSIFY using the R1-R10 rubric. Load
+STEP 4. CLASSIFY using the R0-R10 rubric. Load
 `<SKILL_DIR>/references/triage-rubric.md` NOW and apply its rubric in order, first
 match wins. Do not classify from rule names you already know. R3, R6 and R7 each
 carry carve-outs that decide every reuse-related finding. That file also holds the
@@ -322,12 +333,35 @@ Return the plan in this EXACT format. Missing required fields cause rejection.
 ## NEEDS-INPUT (<count>)
 [N1] <file:line>: <comment ask>
      html_url: <direct URL>
-     rubric: R9|R10
+     rubric: R0|R9|R10
      grounding_a: <what code>
      grounding_b: <what ask>
-     why_unclear: <1 sentence; R10 uses the shape in triage-rubric.md>
+     why_unclear: <1 sentence; R0 and R10 use the shapes in triage-rubric.md>
      reusability_context: { flagged: <bool>, matches: [...], verified: <yes|no> }
                                    # from STEP 2.5; { flagged: false } when nothing found
+
+## SETTLED (<count>)              # R0 only; no code change, no reply
+[S1] <file:line>: <comment ask>
+     thread_id: <id>
+     html_url: <direct URL>
+     grounding_a: <what code>
+     grounding_b: <what ask>
+     reason: <the accepted reason, 1 sentence>
+     settled_by: <comment URL>: "<quote>"
+     resolve: <true only when opener_role is bot or viewer>
+     reusability_context: { flagged: <bool>, matches: [...], verified: <yes|no> }
+
+## PENDING-ACTION (<count>)       # R0 only; no code change, no reply, never resolved
+[P1] <file:line>: <comment ask>
+     thread_id: <id>
+     html_url: <direct URL>
+     grounding_a: <what code>
+     grounding_b: <what ask>
+     action: <what must happen before merge>
+     owner: <login or "the documented workflow">
+     merge_critical: <true | false>
+     evidence: <comment URL, PR body, or guidelines entry>: "<quote>"; <forbidden-command note when one applies>
+     reusability_context: { flagged: <bool>, matches: [...], verified: <yes|no> }
 
 ## Nitpicks auto-dismissed (<count>)
 [n1] <file:line>: <comment ask>

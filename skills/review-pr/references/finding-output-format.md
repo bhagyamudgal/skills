@@ -94,7 +94,7 @@ with:
 Senior engineer approval: Yes | No
 Approval reason: <one sentence>
 Summary: <3 sentences. What the PR does, the biggest concern, the overall verdict.>
-Verdict: approve | request-changes
+Verdict: approve | approve-with-warnings | request-changes | needs-clarification
 ```
 
 Chunk reviewers, Subagent 3 and V3 report findings only. They cover part of the PR, so main

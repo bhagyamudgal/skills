@@ -1,11 +1,11 @@
 ---
 name: review-pr
-description: Review a GitHub PR, then automatically request changes for any findings or approve a clean review. Use on a PR URL when the ask is to produce and submit findings; when findings already exist and the ask is to act on them, use /fix-pr-review. Batch mode covers 2+ PRs or "review all open PRs". For local uncommitted changes, use /parallel-review.
+description: Review a GitHub PR, weigh the replies on earlier review threads, then automatically submit approve, approve with warnings, request changes, or needs clarification. Use on a PR URL when the ask is to produce and submit findings; when findings already exist and the ask is to act on them, use /fix-pr-review. Batch mode covers 2+ PRs or "review all open PRs". For local uncommitted changes, use /parallel-review.
 ---
 
 # /review-pr: Deep GitHub PR Review
 
-Reviews a remote GitHub PR from its URL, drops noise (style nitpicks, hallucinated references, duplicates, generic advice), and submits the review to GitHub. Another author's PR gets `REQUEST_CHANGES` or `APPROVE`; a self-review gets `COMMENT` because GitHub forbids authors from approving their own PRs.
+Reviews a remote GitHub PR from its URL, drops noise (style nitpicks, hallucinated references, duplicates, generic advice), reads every earlier review thread to the last reply, and submits the review to GitHub. It ends in one of four outcomes: `approve`, `approve-with-warnings`, `request-changes`, or `needs-clarification`. Only a blocking finding requests changes; an acknowledged pre-merge action is tracked, not repeated, and never counted as done until the head shows it. A self-review gets `COMMENT` because GitHub forbids authors from approving their own PRs.
 
 **Cascade** means a fix shipped for round N's finding becomes round N+1's finding. It has two causes: the suggested fix carries its own defect, or the fix lands on the cited site and misses identical sibling sites. Every finding that proposes a code change therefore carries one field per cause, `Inverse risk:` and a `Class-sites:` count. Phase 3 measures the result as `cascade_share` at step 7.5, step 8's verdict reads it to say whether the PR is converging, and Phase 4 prints it.
 
@@ -31,6 +31,7 @@ Main or a subagent loads each file only on the branch that reaches it. Loader an
 - `references/false-positive-rules.md`: the four-rule YAML table (`wrapped-coercion`, `intent-alignment`, `library-behavior-citation`, `default-fallback`) each surviving finding is run through. Loaded by main at Phase 3 step 4.6 when any finding survives step 4.5.
 - `references/finding-state-schema.md`: both persistence files: `.claude/review-state/<pr>.json` (schema, finding-ID strategy, state machine, Phase 1 read path) and the run-over-run cache (schema + the three replay branches). Loaded by main in Phase 1 before the review-state read and the cache check, and held through Phase 3. The Phase 4 write-back and sweep live in `${CLAUDE_SKILL_DIR}/references/finding-state-phase4.md`, loaded in Phase 4 after posting, plus on Phase 1 startup when the state directory is non-empty.
 - `references/github-posting.md`: fresh-review REST/GraphQL posting flow: rendering every body with `scripts/render_review.py`, Phases A through C, and the write-back. Loaded by main in Phase 4 for every completed review. Re-runs with a prior review or cache entry also load `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md` (Steps 0, 0b, 0c, 4-rolling, 5-replies, 8d, 8f); a posting failure also loads `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md` (Step 7).
+- `references/thread-dispositions.md`: the shared rules for earlier threads (fixed, accepted, pending-prerequisite, needs-owner, unresolved, new), reply validity, blocking, the four outcomes and their GitHub events, and the project guidance file. The one copy; `/fix-pr-review` loads it from here too. Loaded by main at the start of Phase 1, kept through Phase 3 step 8.
 - `references/phase1-timeline-state.md`: prior-review thread query plus shaping, the review-state read plus round seeding, and the run-over-run cache branches. Loaded by main in Phase 1 at the timeline, state, and cache steps.
 - `references/dispatch-prompts.md`: the `<SKILL_DIR>` derivation, the `<PROMPT_PREAMBLE>` and `<GROUND_TRUTH>` blocks, and the silent-failure hunter context packet. Loaded by main at the Phase 2 dispatch.
 - `references/critic-verify.md`: critic steps 1 through 4.57, dedupe through origin attribution. Loaded by main at Phase 3 step 1, kept through step 4.57, reloaded at step 6 for routed findings.
@@ -96,7 +97,7 @@ VIEWER=$(gh api user -q .login)
 AUTHOR=<.author.login from the Phase 1 metadata>
 ```
 
-GitHub documents that [pull request authors cannot approve their own pull requests](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/about-pull-request-reviews). Set `IS_SELF_REVIEW=true` when the accounts match and continue through the complete review. Phase 3 still decides the semantic verdict as `approve` or `request-changes`; Phase 4 submits the review with `COMMENT`, preserving its summary and per-finding threads without claiming an approval GitHub cannot record. Set `IS_SELF_REVIEW=false` otherwise.
+GitHub documents that [pull request authors cannot approve their own pull requests](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/about-pull-request-reviews). Set `IS_SELF_REVIEW=true` when the accounts match and continue through the complete review. Phase 3 still decides the semantic verdict, one of the four outcomes; Phase 4 submits the review with `COMMENT`, preserving its summary and per-finding threads without claiming an approval GitHub cannot record. Set `IS_SELF_REVIEW=false` otherwise.
 
 ### Extract linked issues
 
@@ -117,7 +118,7 @@ Draft: <yes|no>
 
 ### Build the prior-review timeline
 
-Pull every review thread and read the saved state per `${CLAUDE_SKILL_DIR}/references/phase1-timeline-state.md`. Load it now. It holds the thread query, the prior-findings shape, the state-file read plus round seeding, and the cache branches. What it builds feeds Phase 3 dedupe and the round-2 regression sweep.
+Load `${CLAUDE_SKILL_DIR}/references/thread-dispositions.md` first. Read the project guidance it names at the pinned base, the same way the suppressions file below is read: `CLAUDE.md` and `AGENTS.md` at the root and in each changed directory, plus `.claude/review-guidelines.md`. Missing files are fine; a PR-added file is ignored for its own review. Read the base branch's merge rules once (`gh api repos/<owner>/<repo>/rules/branches/<BASE_REF_NAME>`; a 404 means none) and the viewer's standing review state from the Phase 1 `reviews` (their newest `APPROVED` or `CHANGES_REQUESTED`, ignoring `COMMENTED`). Set `STANDING_CHANGES_REQUESTED=true` when that is `CHANGES_REQUESTED`. Then pull every review thread and read the saved state per `${CLAUDE_SKILL_DIR}/references/phase1-timeline-state.md`. Load it now. It holds the thread query, the prior-findings shape, the state-file read plus round seeding, and the cache branches. What it builds feeds Phase 3 dedupe and the round-2 regression sweep.
 
 ### Stop-and-ask fallback
 
@@ -278,7 +279,7 @@ In cross-repo mode, fetch via `gh api "repos/<owner>/<repo>/contents/.claude/rev
 
 ### Stage the handoff files
 
-Subagents never fetch the diff or receive pasted context. At the end of Phase 1, write these into a per-PR subdirectory next to `$STATE_FILE`, named for the state file without `.json` plus `-handoff`, such as `.claude/review-state/123-handoff/`, so it can never be mistaken for the state file (batch mode shares the directory across concurrent flows): `diff.full.patch` (full diff, for the hunter, cross-cutting reviewer, security reviewer, and V3), `diff.chunk-N.patch` (per-chunk diffs split by file, chunked mode only), `repo-map.md` (repo map from the step above), `timeline.md` (intent model plus prior timeline and closed findings). No prompt tells a subagent to run `gh pr diff`. Prompts carry file paths plus the small inline intent.
+Subagents never fetch the diff or receive pasted context. At the end of Phase 1, write these into a per-PR subdirectory next to `$STATE_FILE`, named for the state file without `.json` plus `-handoff`, such as `.claude/review-state/123-handoff/`, so it can never be mistaken for the state file (batch mode shares the directory across concurrent flows): `diff.full.patch` (full diff, for the hunter, cross-cutting reviewer, security reviewer, and V3), `diff.chunk-N.patch` (per-chunk diffs split by file, chunked mode only), `repo-map.md` (repo map from the step above), `timeline.md` (intent model plus prior timeline, each prior thread's disposition, `PREREQUISITES`, and closed findings). No prompt tells a subagent to run `gh pr diff`. Prompts carry file paths plus the small inline intent.
 
 ---
 
@@ -487,15 +488,21 @@ Zero active introduced findings → `cascade_share = 0`, not a division by zero.
 Step 8 reads this value for the verdict prefix and Phase 4's Cascade check prints it.
 Neither recomputes it.
 
-### 8. Decide verdict
+### 8. Decide blocking, then the verdict
 
-Count only `Origin: introduced` findings here. Pre-existing findings still post, but never set the verdict.
+Mark every surviving introduced finding `blocking: true` or `blocking: false` by `thread-dispositions.md` section 4. Severity does not decide it; the kind of harm does. Pre-existing findings never block.
 
-Open blockers here are `OPEN_BLOCKERS` minus every thread with an `accepted` `DISPUTE_REPLIES` entry: this run withdraws those findings and Phase 4 resolves their threads.
+Open blockers here are `OPEN_BLOCKERS` minus every thread with an `accepted` `DISPUTE_REPLIES` entry: this run withdraws those findings and Phase 4 resolves their threads. Pending prerequisites are `PREREQUISITES` from Phase 1. Clarifications are the questions section 5 sends to `needs-clarification`: one per `needs-owner` thread, a reply whose claim the code cannot confirm or refute, or intent that conflicts with the linked issue. Each is `{question, location}`.
 
-- One or more surviving introduced findings → `request-changes`
-- No surviving introduced findings AND no open blockers → `approve`
-- No surviving introduced findings BUT one or more open blockers (as counted above) → `request-changes` on the blocked-by-open-threads path. Dedupe was right to drop the re-reported findings, so no new threads go up. The review posts body-only with the event, and its body lists every blocker as `path:line` (`path` alone for file-level threads with no line), author, and one-line issue. A self-review posts the same body with `COMMENT`, keeping the semantic `request-changes` verdict in the body and terminal output. Pre-existing findings on this path go in that body under `### Pre-existing` without threads, and Phase 4 still tracks each in its own issue. Thread coverage prints `0/<P>`, where `<P>` is that pre-existing count, with the reason pointing at the blocking-threads list.
+Pick the first that holds:
+
+- One or more blocking introduced findings → `request-changes`.
+- No blocking introduced finding BUT one or more open blockers → `request-changes` on the blocked-by-open-threads path. Dedupe was right to drop the re-reported findings, so no new threads go up. The review posts body-only with the event, and its body lists every blocker as `path:line` (`path` alone for file-level threads with no line), author, and one-line issue. A self-review posts the same body with `COMMENT`, keeping the semantic `request-changes` verdict in the body and terminal output. Pre-existing findings on this path go in that body under `### Pre-existing` without threads, and Phase 4 still tracks each in its own issue. Thread coverage prints `0/<P>`, where `<P>` is that pre-existing count, with the reason pointing at the blocking-threads list. When non-blocking introduced findings survive too, they and the pre-existing ones post as threads as usual, and the body lists the blockers after the findings table.
+- One or more clarifications → `needs-clarification`.
+- Pending prerequisites, or non-blocking introduced findings → `approve-with-warnings`. Non-blocking findings still post as threads.
+- Otherwise → `approve`.
+
+An acknowledged action never counts as done: a prerequisite stays in `PREREQUISITES` until the head shows it landed. A `merge_critical` one holds the GitHub approval (Phase 4 posts `COMMENT`), and the body says the code is otherwise approved.
 
 At any round, if `cascade_share > 0.5`, prepend to the verdict reason:
 
@@ -506,7 +513,7 @@ At any round, if `cascade_share > 0.5`, prepend to the verdict reason:
 
 A binary assessment:
 
-- **No**: one or more introduced findings survived the critic pass, OR one or more open blockers exist as step 8 counts them, OR Q1 identified an intent gap
+- **No**: one or more blocking introduced findings survived the critic pass, OR one or more open blockers exist as step 8 counts them, OR a clarification or a merge-critical prerequisite is pending, OR Q1 identified an intent gap
 - **Yes**: otherwise
 
 Write a one-sentence approval reason grounded in the most important finding or the absence of findings. Composed text carries no em or en dash. Text quoted from the issue or the diff stays as you found it.
@@ -523,8 +530,9 @@ Every Phase 4 path reaches **Convergence handoff** after main submits the GitHub
 # PR Review: <title> (#<number>)
 
 **Senior engineer approval**: <emoji> <Yes | No>, <one-sentence reason>
-**Verdict**: <emoji> <approve | request-changes>
-**GitHub event**: <APPROVE | REQUEST_CHANGES | COMMENT; use COMMENT when IS_SELF_REVIEW=true>
+**Verdict**: <emoji> <approve | approve-with-warnings | request-changes | needs-clarification>
+**GitHub event**: <APPROVE | REQUEST_CHANGES | COMMENT; per the event mapping in github-posting.md>
+**Prerequisites**: <n> pending (<m> merge-critical)<; omit when none>
 **Goal**: <intent goal>
 **Size**: <additions>/<deletions> across <N> files
 **Reviewers**: <list, with "(unavailable)" marker for any failed subagent>
@@ -568,7 +576,7 @@ Every Phase 4 path reaches **Convergence handoff** after main submits the GitHub
 ### Verdict and approval emoji mapping
 
 **Senior engineer approval**: Yes → ✅ · No → ❌
-**Verdict**: approve → ✅ · request-changes → ❌
+**Verdict**: approve → ✅ · approve-with-warnings → ⚠️ · request-changes → ❌ · needs-clarification → ❓
 **Severity headers**: Critical → 🔴 · Serious → 🟠 · Moderate → 🟡 · Minor → 🔵
 
 Terminal output must include Filtered out. It shows when the critic over-filters. Include Pre-existing when any finding carries that origin. Include multi-round status when `PRIOR_STATE.findings` is non-empty.
@@ -624,14 +632,14 @@ Total:   <s>
 
 An explicit `/review-pr <PR URL>` invocation is fresh authorization to submit the complete review to that exact PR. The authorization remains valid only while the target PR, head SHA, semantic verdict, GitHub event, and frozen payload match the later mutation card. Apply `preflight-mutations` and block on any non-ready verdict; do not bypass it or ask the user to select findings, confirm posting, keep the review local, edit the body, or choose a next action.
 
-- When `IS_SELF_REVIEW=false`, submit every surviving finding as an individual review comment with `REQUEST_CHANGES`; submit a clean review with no open blockers with `APPROVE` and no review comments; submit a clean review with open blockers on the blocked-by-open-threads path (Phase 3 step 8). A review whose only surviving findings are pre-existing counts as clean, and its `APPROVE` carries those findings as threads.
+- When `IS_SELF_REVIEW=false`, submit every surviving finding as an individual review comment with the event the outcome maps to in the event mapping of `github-posting.md`. Submit a clean review with open blockers on the blocked-by-open-threads path (Phase 3 step 8). Pre-existing findings ride along as threads under any event.
 - When `IS_SELF_REVIEW=true`, submit the same complete finding set or clean summary with `COMMENT`. Keep the semantic verdict in the body and terminal output.
 - Preserve every item in `Filtered out` as terminal-only audit output. Filtered items never enter the GitHub payload.
 - Every surviving finding ships as a review thread, or the Thread coverage line states plainly that it did not ship and why. The terminal report is never pasted as an issue comment.
 
 Load `${CLAUDE_SKILL_DIR}/references/github-posting.md` now: rendering every body with `scripts/render_review.py`, Phases A through C, and the write-back. Also load `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md` when a prior `/review-pr` review or cache entry exists for this PR or `DISPUTE_REPLIES` is non-empty, and `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md` if any posting phase fails.
 
-Pass into the reference: `<owner>`, `<repo>`, `<pr-num>`, `<head_sha>`, `CURRENT_ROUND`, `IS_SELF_REVIEW`, `INCOMPLETE_COVERAGE` (`false` outside batch mode), a new render-directory path inside an existing directory (the renderer creates it in Step 1 of `github-posting.md` and refuses a path that already exists), the complete surviving finding list (line-level + file-level), `PRIOR_STATE` (Step 0c in the rerun file compares against it), `DISPUTE_REPLIES` (Step 5-replies in the rerun file attaches them before Phase C) and `ANSWERED_COMMENTS` (Step 1 carries them forward), `$CACHE_FILE` path, `$STATE_FILE` path, and the `/review-pr` invocation as the posting authorization source.
+Pass into the reference: `<owner>`, `<repo>`, `<pr-num>`, `<head_sha>`, `CURRENT_ROUND`, `IS_SELF_REVIEW`, `INCOMPLETE_COVERAGE` (`false` outside batch mode), a new render-directory path inside an existing directory (the renderer creates it in Step 1 of `github-posting.md` and refuses a path that already exists), the complete surviving finding list (line-level + file-level) with each finding's `blocking`, `PREREQUISITES` as the review JSON's `prerequisites`, the step 8 clarifications as `clarifications`, `STANDING_CHANGES_REQUESTED` as `standing_changes_requested`, `PRIOR_STATE` (Step 0c in the rerun file compares against it), `DISPUTE_REPLIES` (Step 5-replies in the rerun file attaches them before Phase C) and `ANSWERED_COMMENTS` (Step 1 carries them forward), `$CACHE_FILE` path, `$STATE_FILE` path, and the `/review-pr` invocation as the posting authorization source.
 
 ### Convergence handoff
 

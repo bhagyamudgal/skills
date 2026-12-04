@@ -64,6 +64,7 @@ FILES = [
     "reviewer-prompt.md",
     "schema-design-checks.md",
     "security-prompt.md",
+    "thread-dispositions.md",
     "verification-subagents.md",
 ]
 
@@ -84,6 +85,7 @@ MAIN_ALWAYS = [
     "reviewer-prompt.md",
     "dispatch-prompts.md",
     "phase1-timeline-state.md",
+    "thread-dispositions.md",
     "finding-state-schema.md",
     "github-posting.md",
     "critic-verify.md",
