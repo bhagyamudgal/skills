@@ -17,7 +17,7 @@ Use AskUserQuestion only for these user decisions: branch safety, stash confirma
 |-------|------|------------|
 | 1 | Prereqs, input detection, branch safety, baseline type-check | `BASE_SHA`, `repo_map`, `baseline_errors` |
 | 2 | Fetch review data from GitHub or local file | Unified `Comment[]` array |
-| 3 | Triage subagent: classify each finding via R-rubric | Triage plan (FIX/DISMISS/DEFER/DISAGREE/NEEDS-INPUT) |
+| 3 | Triage subagent: classify each finding via R-rubric | Triage plan (FIX/DISMISS/DEFER/DISAGREE/NEEDS-INPUT/SETTLED/PENDING-ACTION) |
 | 4 | Plan execution gate: validate + honor invocation intent | Executable plan |
 | 5 | Execute fixes: sequential edits + per-file narrow type-check | Modified files, `fix_status` per item |
 | 5.5 | Convergence subagent: class completeness, inverse risk, new siblings | Per-fix verdicts; missing sites applied |
@@ -29,6 +29,7 @@ Use AskUserQuestion only for these user decisions: branch safety, stash confirma
 
 | Rule | Classification | Requires |
 |------|---------------|----------|
+| R0 | Thread conversation decides: A → R4; B → SETTLED; C → PENDING-ACTION; D after a reviewer rebuttal → NEEDS-INPUT | SETTLED `settled_by`; PENDING-ACTION `action`, `owner`, `merge_critical`, `evidence` |
 | R1 | DISMISS: self-contradictory/wrong | no extra field |
 | R2 | DISMISS: hallucinated file:line | Dead-link re-anchor failed |
 | R4 | DISMISS: already fixed | `prior_commit_sha` |
@@ -40,7 +41,7 @@ Use AskUserQuestion only for these user decisions: branch safety, stash confirma
 | R8 | DISAGREE: legitimate technical disagreement | `disagree_rationale` |
 | R9 | NEEDS-INPUT: ambiguous/needs user knowledge | `why_unclear` |
 
-R4 and R5 rank above R3 on purpose, and R10 ranks above R6 so a technically correct finding never reaches the fix loop on correctness alone. `references/triage-rubric.md` holds the full rubric and the reason for that order.
+R0 ranks first so a thread already settled, or left open as a merge gate, is never fixed, argued, or answered again. R4 and R5 rank above R3 on purpose, and R10 ranks above R6 so a technically correct finding never reaches the fix loop on correctness alone. `references/triage-rubric.md` holds the full rubric and the reason for that order.
 
 ### Reference files
 
@@ -56,7 +57,7 @@ Each carries its firing condition in the pointer at the point of use. Load it th
 - `references/needs-input-triage.md`: NEEDS-INPUT settle, per-item triage, Phase 8 fix plus verify, preflight before GitHub replies. Loaded by main in Phase 8 step 1, only when the count is nonzero.
 - `references/push-publication.md`: publication target, remote endpoint validation, preflight, lease push, and read-back. Loaded by main in Phase 8 step 5 on "Push to remote", or in step 2b when an unattended watch run pushes.
 
-One reference is not bundled here: `${CLAUDE_SKILL_DIR}/../review-pr/references/repo-map.md` holds the `repo_map_files` / `repo_map_exports` shell, the one copy this skill shares with `/review-pr`. Loaded by main in Phase 1 when `packages/` or `apps/` exists.
+Two references are not bundled here. `${CLAUDE_SKILL_DIR}/../review-pr/references/thread-dispositions.md` is the shared doctrine for earlier thread conversations; main passes its path to the triage subagent in Phase 3, and Phase 7 applies its section 7 before any reply. `${CLAUDE_SKILL_DIR}/../review-pr/references/repo-map.md` holds the `repo_map_files` / `repo_map_exports` shell, the one copy this skill shares with `/review-pr`. Loaded by main in Phase 1 when `packages/` or `apps/` exists.
 
 ## Usage
 
@@ -230,6 +231,10 @@ Take it only when `WINNERS` equals 1 and the winner is not `HEAD` itself: a winn
 
 Pass loaded suppressions into the subagent prompt as a `## Review suppressions` section (same approach as CLAUDE.md content, PR diff, and repo maps; main agent fetches, subagent receives as context).
 
+### Load project review guidelines (main agent, before dispatch)
+
+Read `.claude/review-guidelines.md` at the same trusted base the suppressions step resolved, with the same commands and the same rules. When no trusted base exists or the base has no such file, set `GUIDELINES = ""` and log it. Pass the content as the prompt's `## Project review guidelines` section.
+
 ### Dispatch
 
 Dispatch **one** `general-purpose` subagent with `Read`, `Grep`, and `Bash` tools. The triage plan comes from this subagent alone. If it fails outright, abort the run and say so. Classifying inline skips the grounding and class-sweep passes the whole plan is built on.
@@ -238,7 +243,7 @@ The Bash allowlist (`git log/diff/blame/show/merge-base/rev-parse`, `grep`, `rg`
 
 ### Prompt template
 
-The whole prompt is `references/triage-prompt.md`. Read it now, substitute its `<...>` placeholders (`<SKILL_DIR>` = this skill's absolute directory, plus the Phase 1 context values, the `git diff <BASE_SHA>...HEAD` output, the repo maps, `SUPPRESSIONS`, and the Phase 2 `Comment[]` array), and pass the result to the subagent VERBATIM. It is the string the subagent runs, not instructions for you to follow, summarise, or restate inline.
+The whole prompt is `references/triage-prompt.md`. Read it now, substitute its `<...>` placeholders (`<SKILL_DIR>` = this skill's absolute directory, plus the Phase 1 context values, the `git diff <BASE_SHA>...HEAD` output, the repo maps, `SUPPRESSIONS`, `GUIDELINES`, `<DOCTRINE_PATH>` = the absolute path of `${CLAUDE_SKILL_DIR}/../review-pr/references/thread-dispositions.md`, and the Phase 2 `Comment[]` array), and pass the result to the subagent VERBATIM. It is the string the subagent runs, not instructions for you to follow, summarise, or restate inline.
 
 Its STEP 4 sends the subagent to `references/triage-rubric.md` on its own. You do not read that file; the R-Rubric Summary table above is the main-agent view. What comes back is what Phase 4 validates: per FIX the prompt emits `fix_plan`, `change_class`, `test_scenario`, `inverse_risk:` and `class_completeness:`; `reusability_context:` rides on every item, not just FIX.
 
@@ -258,6 +263,9 @@ Before anything is shown to the user, mechanically validate the classifier's out
 - Every FIX MUST have non-empty `test_scenario`. For `change_class: hardening`, the value MUST be exactly `smoke test, happy path unchanged`. For `change_class: logic-change`, the value MUST be a 1-sentence concrete repro (not just "verify it works").
 - Every FIX MUST have non-empty `inverse_risk` that either names a specific failure mode or is exactly `none, pure addition`. Hedges fail validation: an empty value, or anything of the shape "could have issues" / "minor risk" / "some risk" / "possible regression" / "none" on its own. A named failure mode says what breaks, where. Phase 5.5 consumes this field; an unnamed risk is unverifiable there.
 - Every FIX MUST have a `class_completeness` block with a non-empty `verdict` starting with either `COMPLETE` or `INCOMPLETE`. `INCOMPLETE` MUST name the excluded sites and give a reason for each. An `INCOMPLETE` verdict with no per-site reason fails validation.
+- Every PENDING-ACTION MUST have non-empty `action`, `owner`, and `evidence`, and `merge_critical` set to exactly `true` or `false`. Its `evidence` MUST cite a comment URL found in that item's `conversation`, the PR body, or an entry in the project review guidelines.
+- Every SETTLED MUST have `settled_by` citing a comment URL found in that item's `conversation`, and `resolve` set to exactly `true` or `false`. `resolve: true` is valid only when the item's `opener_role` is `bot` or `viewer`.
+- Every NEEDS-INPUT with `rubric: R0` MUST have a `why_unclear` naming both the author reply URL and the reviewer rebuttal URL.
 - Every NEEDS-INPUT with `rubric: R10` MUST have a `why_unclear` carrying all three of its `current:`, `proposed:`, and `intent evidence:` parts, each non-empty. The shape itself lives in `references/triage-rubric.md`. `found nothing` is a valid evidence value; an empty one is not.
 - Every item MUST have non-empty `grounding_a` and `grounding_b`.
 - Every item MUST carry a `reusability_context` field, even when it is just `{ flagged: false }`. That holds for every classification, NEEDS-INPUT included. Phase 7's reply validator branches on it, so a missing field silently disables the reusability gate on that reply.
@@ -270,7 +278,7 @@ Print the plan with a header:
 
 ```
 # Fix Plan, PR #<num>: <title>
-# <N> findings triaged: <F> fix, <D> dismiss, <E> defer, <G> disagree, <I> needs-input, <n> nitpicks
+# <N> findings triaged: <F> fix, <D> dismiss, <E> defer, <G> disagree, <I> needs-input, <S> settled, <P> pending-action, <n> nitpicks
 ```
 
 ### Highlight DISMISS-by-CLAUDE.md prominently
@@ -290,7 +298,7 @@ If any DISMISS has `rubric: R5`, print a **separate highlighted section BEFORE**
 
 ### Contested-item confirmation (multiSelect)
 
-Contested items are the ones that will post a reply and resolve a thread WITHOUT any code change: every DISMISS, DEFER, and DISAGREE. A wrong classification here silently closes a reviewer's conversation. Confirm the triage before Phase 5/7 can act on it.
+Contested items are the ones that will post a reply and resolve a thread WITHOUT any code change: every DISMISS, DEFER, and DISAGREE. A wrong classification here silently closes a reviewer's conversation. SETTLED and PENDING-ACTION are not contested: they post nothing, and only a SETTLED item with `resolve: true` closes its thread. Confirm the triage before Phase 5/7 can act on it.
 
 Skip this step if there are zero contested items.
 
@@ -513,7 +521,7 @@ This skill never reads or writes `/review-pr`'s cache (`~/.claude/skills/review-
 
 Replying and resolving threads is this phase's entire GitHub footprint. The review's own `CHANGES_REQUESTED` state stays exactly as CodeRabbit left it. CodeRabbit clears it itself on its next auto-re-review, once the user pushes.
 
-In every run, post and resolve only contested items here; when `UNATTENDED_WATCH=true`, only the auto-confirmed ones. Steps 7a and 7b still run for every FIX item now, while the fix is uncommitted, and freeze its validated reply. Record every FIX item's reply and resolution as `skipped` with the reason `held until push`, except a `has_github_surface` item Step 7b logs as `reply_invalid`, whose reply and resolution are recorded `skipped` with `reply_invalid` as `reply_err` and `resolve_err`, and which stays out of the held set; Phase 8 step 1 adds each NEEDS-INPUT item it fixes to the same held set, except one Step 7b logs as `reply_invalid`. Held FIX replies post, and their threads resolve, only after a push read-back records the push landed: in Phase 8 step 5 after "Push to remote", or in step 2b of an unattended watch run.
+In every run, post and resolve only contested items here; when `UNATTENDED_WATCH=true`, only the auto-confirmed ones. Never post on a SETTLED or PENDING-ACTION thread, and never resolve a PENDING-ACTION thread: it is the merge gate. Their reply has no applicable mutation, so `reply_state` is `not-applicable`. A SETTLED item with `resolve: true` takes the resolve-only path in Step 7c; every other SETTLED item and every PENDING-ACTION item also records `resolve_state` as `not-applicable`. Steps 7a and 7b still run for every FIX item now, while the fix is uncommitted, and freeze its validated reply. Record every FIX item's reply and resolution as `skipped` with the reason `held until push`, except a `has_github_surface` item Step 7b logs as `reply_invalid`, whose reply and resolution are recorded `skipped` with `reply_invalid` as `reply_err` and `resolve_err`, and which stays out of the held set; Phase 8 step 1 adds each NEEDS-INPUT item it fixes to the same held set, except one Step 7b logs as `reply_invalid`. Held FIX replies post, and their threads resolve, only after a push read-back records the push landed: in Phase 8 step 5 after "Push to remote", or in step 2b of an unattended watch run.
 
 Define `has_github_surface[idx] = thread_id != null AND (can_reply OR can_resolve)`. Initialize every item without that surface to paired `not-applicable` states, regardless of input source. For `./review.md` or any other local-file input, all items meet that condition; initialize them, then skip the rest of this phase. Phase 8 still requires deterministic per-item state for its final report.
 

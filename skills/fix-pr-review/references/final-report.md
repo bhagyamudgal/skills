@@ -4,6 +4,17 @@ Loaded by main in Phase 8 only after every NEEDS-INPUT item has a non-pending st
 
 ---
 
+## Pending pre-merge actions (TOP, first, only if any PENDING-ACTION exists)
+
+```
+## Pending pre-merge actions (<count>)
+
+⚠️ MUST BE COMPLETED BEFORE MERGING
+- <action>, owned by <owner>. Acknowledged in <thread URL>. Thread left open as the merge gate.
+```
+
+Render one line per PENDING-ACTION item, merge-critical ones first. Append ` Merge-critical.` to each line whose `merge_critical` is true, and append the item's forbidden-command note from `evidence` when it has one.
+
 ## Failure section (TOP, only if any Phase 7 or Phase 8 GitHub op failed)
 
 If any applicable `gh_status[idx]` has `reply_ok == false` OR `resolve_ok == false`, print this section at the **top** of the report. Exclude entries whose reply and resolution states are both `not-applicable`, and FIX entries `skipped` with the reason `held until push`, which the main body's held line covers:
@@ -110,6 +121,13 @@ Convergence: converged. All <F> fixes class-complete, inverse risk absent, no ne
        Original (first 80 chars): "Consider maintaining consistent schema export ordering..."
   [D2] src/auth/util.ts:12: contradicts CLAUDE.md, "use type not interface"
        Original: "Consider using interface for User type..."
+
+## Settled (<count>)
+  <S> threads already settled in conversation; no change, no reply, <r> resolved.
+  <k> threads left untouched because the newest comment was already ours.
+
+# Render the first line only when the SETTLED count is nonzero, and the second
+# only when any item carries `section7_skip`.
 
 ## Deferred (<count>)
   [E1] src/legacy/parser.ts:210: streaming refactor out of scope for this PR

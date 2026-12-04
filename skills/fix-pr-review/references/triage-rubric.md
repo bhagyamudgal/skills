@@ -6,6 +6,32 @@ Loaded by the triage subagent at STEP 4 of `triage-prompt.md`. Main never reads 
 
 ## STEP 4 rubric: apply in order, first match wins
 
+  R0. Thread conversation decides it. Read every `conversation` entry and
+      give the thread its disposition per section 2 of the
+      thread-dispositions doctrine STEP 0 read, with sections 3 and 4
+      deciding whether a reply holds and whether deferral is safe. The `## Project review guidelines` section is section 6
+      evidence. Route:
+        A fixed → apply R4 below as written. REQUIRES `prior_commit_sha`
+        C pending-prerequisite → PENDING-ACTION. REQUIRES `action`, `owner`,
+            `merge_critical` (true or false per doctrine section 5), and
+            `evidence` (URL and quote of the comment that acknowledged it, or the PR body or guidelines entry that documents it).
+            No code change. No reply when an acknowledgment is already on the
+            thread. Never resolve: the open thread is the merge gate. When
+            CLAUDE.md or the guidelines forbid the command the action needs
+            (for example `db:generate`), say so in `evidence`
+        B accepted, the thread already holds the author's valid reason, and
+            the reviewer agreed or is a bot → SETTLED. REQUIRES `settled_by`
+            (URL and quote of the settling comment) and `resolve`: true only
+            when `opener_role` is `bot` or `viewer`, false for any other
+            reviewer. No code change, no new reply
+        D, the newest comment is a reviewer rebuttal of the author's earlier
+            reply, and nothing new since → NEEDS-INPUT. REQUIRES
+            `why_unclear: "reviewer rebutted <reply URL> at <rebuttal URL>;
+            no new evidence"`. Never a repeated DISAGREE
+        N needs-owner, an action outside the diff deferred with no owner
+            and no documented workflow → NEEDS-INPUT. REQUIRES `why_unclear:
+            "who does <action>, and before which step?"`. Never FIX it
+        Anything else, including an empty `conversation` → fall through to R1
   R1. Self-contradictory or technically wrong → DISMISS
   R2. Hallucinated file:line (after dead-link re-anchor attempt failed) → DISMISS
   R4. Already fixed in current branch state (same-file or cross-file) →
@@ -102,7 +128,9 @@ Loaded by the triage subagent at STEP 4 of `triage-prompt.md`. Main never reads 
   R9. Ambiguous / needs user domain knowledge / needs code execution to
       verify → NEEDS-INPUT
 
-Rubric ordering rationale: R1/R2 are objective fact-checks (first). R4/R5 are
+Rubric ordering rationale: R0 is first because a thread the author and
+reviewer already settled, or left open as a merge gate, must not be fixed,
+argued, or answered again. R1/R2 are objective fact-checks. R4/R5 are
 HIGH-SIGNAL dismissals, evaluated before R3 so a style nit on already-
 refactored code dismisses with the stronger "already fixed in abc123" reason
 instead of the weaker "pure style" reason. R3 comes after. R10 sits above R6
