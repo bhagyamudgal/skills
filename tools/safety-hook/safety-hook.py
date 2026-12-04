@@ -124,6 +124,7 @@ GIT_PATH_ENVIRONMENT = re.compile(
     r"^GIT_(?:CONFIG|CONFIG_GLOBAL|CONFIG_SYSTEM|EXEC_PATH|TEMPLATE_DIR)\+?=(.*)$", re.DOTALL
 )
 GIT_SAFE_PATH_VALUES = {"", "/dev/null"}
+CREDENTIAL_FILE_NAMES = {"authorized_keys", "authorized_keys2", "known_hosts"}
 GIT_COMMAND_OPTIONS = ("--upload-pack", "--receive-pack", "--exec")
 GIT_MIRROR_CONFIG = re.compile(r"^remote\.[^.]+\.mirror$", re.IGNORECASE)
 GIT_FALSE_VALUES = {"false", "0", "no", "off"}
@@ -589,10 +590,12 @@ def is_plain_relative(raw):
     return not raw.startswith(("/", "~")) and not any(char in raw for char in "$`*?[{") and ".." not in raw.split("/")
 
 
-def is_hidden_relative(raw):
+def is_sensitive_relative(raw):
     if raw.startswith(("/", "~", "$")):
         return False
-    return any(part.startswith(".") and part != "." for part in raw.split("/"))
+    parts = raw.split("/")
+    is_hidden = any(part.startswith(".") and part != "." for part in parts)
+    return is_hidden or parts[-1] in CREDENTIAL_FILE_NAMES or bool(SECRET_FILE.search(raw))
 
 
 def first_glob_index(path):
@@ -636,7 +639,7 @@ def judge_deletion(raw, is_recursive, call):
 
 def check_write_target(raw, call):
     path = resolve_path(raw, call.cwd)
-    if path is None and call.cwd is None and is_hidden_relative(raw):
+    if path is None and call.cwd is None and is_sensitive_relative(raw):
         raise Blocked(f"cannot tell which directory the relative write to {raw} lands in")
     if path is None or path in DEVICE_SINKS or path.startswith("/dev/fd/"):
         return

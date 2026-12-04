@@ -395,6 +395,9 @@ BLOCKED_COMMANDS = [
     "LESSOPEN='|id %s' git log",
     'GIT_CONFIG_GLOBAL=less git log',
     'GIT_EXEC_PATH=cat git status',
+    "eval 'cd .ssh' && echo KEY > authorized_keys",
+    'cd - && cp key id_ed25519',
+    'popd && echo x >> known_hosts',
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
@@ -613,6 +616,7 @@ ALLOWED_COMMANDS = [
     'GIT_AUTHOR_NAME=x git commit -m msg',
     'cd "$DIR" && echo hi > out.log',
     'GIT_CONFIG_SYSTEM= git status',
+    "eval 'cd build' && echo ok > notes.txt",
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [
