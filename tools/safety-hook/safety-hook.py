@@ -74,7 +74,7 @@ SQL_DESTRUCTIVE_STATEMENT = re.compile(
 )
 SQL_DELETE = re.compile(r"\bdelete\s+from\b", re.IGNORECASE)
 SQL_REAL_WHERE = re.compile(r"\bwhere\b(?!\s+(?:1\s*=\s*1|true)\b)", re.IGNORECASE)
-SQL_QUOTED = re.compile(r"'[^']*(?:''[^']*)*'|\"[^\"]*\"|`[^`]*`")
+SQL_QUOTED = re.compile(r"(?<!\w)[eE]'(?:[^'\\]|\\.|'')*'|'[^']*(?:''[^']*)*'|\"[^\"]*\"|`[^`]*`")
 DATASTORE_WIPE = re.compile(
     r"\bdropDatabase\s*\(|\bflush(?:all|db)\b|\.drop\s*\(\s*\)|\bdeleteMany\s*\(\s*\{\s*\}\s*\)", re.IGNORECASE
 )
@@ -134,7 +134,7 @@ OPERATORS = (
     "|", "&", ";", "(", ")", "<", ">",
 )
 WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>"}
-EXIT_COMMANDS = {"exit", "return"}
+EXIT_COMMANDS = {"exit"}
 AND_OR_JOINERS = {"&&", "||", "|", "|&"}
 
 
@@ -1191,27 +1191,43 @@ def render_printf(arguments):
         arguments = arguments[1:]
     if not arguments:
         return ""
-    values = iter(arguments[1:])
+    values = arguments[1:]
+    position = 0
+
+    def next_value():
+        nonlocal position
+        position += 1
+        return values[position - 1] if position <= len(values) else ""
 
     def substitute(match):
         width, precision, conversion = match.groups()
         if conversion is None:
             return "%"
         if width == "*":
-            next(values, "")
+            next_value()
         if precision == "*":
-            precision = next(values, "")
+            precision = next_value()
             if not precision.isdigit():
                 raise Blocked("a printf precision piped into a shell cannot be checked")
-        value = next(values, "")
+        value = next_value()
         if conversion == "b":
             value = decode_escapes(value, ECHO_ESCAPE)
         if conversion == "c":
             return value[:1]
         return value if precision is None else value[:int(precision or 0)]
 
-    rendered = PRINTF_DIRECTIVE.sub(substitute, decode_escapes(arguments[0]))
-    return " ".join([rendered, *values])
+    form = decode_escapes(arguments[0])
+    pieces = []
+    length = 0
+    while True:
+        start = position
+        piece = PRINTF_DIRECTIVE.sub(substitute, form)
+        pieces.append(piece)
+        length += len(piece)
+        if position >= len(values) or position == start:
+            return "".join(pieces)
+        if length > MAX_COMMAND_LENGTH:
+            raise Blocked("printf output piped into a shell is too long to check")
 
 
 def emitted_texts(words, input_texts):
@@ -1368,7 +1384,7 @@ class DirectoryState:
         )
         if self.pending is not None:
             is_exit = bool(command) and command[0] in EXIT_COMMANDS
-            changed = self.pending if is_exit else merge_directories(changed + self.pending)
+            changed = self.pending if is_exit else merge_directories(changed + self.pending + self.directories)
             self.pending = None
         elif changed != self.directories and terminator == "||":
             self.pending = changed

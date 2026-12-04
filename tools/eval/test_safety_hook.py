@@ -321,6 +321,10 @@ BLOCKED_COMMANDS = [
     "printf '%.*s -rf ~/.ssh' +2 rmXYZ | bash",
     "printf '%.*s -rf ~/.ssh' -1 rm | bash",
     "find . -name a -o -true -delete",
+    "cd ~ || return; rm -rf .ssh",
+    "cd /tmp/x || cd /tmp/y; rm -rf *",
+    "printf '%s' r m ' -rf ~/.ssh' | bash",
+    "psql -c \"DELETE FROM users RETURNING E'\\\\' where'\"",
     "psql -c \"DO \\$\\$ BEGIN EXECUTE \\$q\\$DROP TABLE users\\$q\\$; END \\$\\$\"",
 ]
 
@@ -493,6 +497,8 @@ ALLOWED_COMMANDS = [
     "find . -type f -mtime +7 -delete",
     "printf '%.3s' abcdef",
     "printf '%*s|' 5 ab",
+    "printf '%s\\n' one two three | cat",
+    "psql -c \"DELETE FROM users WHERE note = E'it\\\\'s'\"",
     "find . -type f \\( -name '*.pyc' -o -name '*.pyo' \\) -delete",
     "find . -type d -name node_modules -prune -exec rm -rf {} +",
 ]
