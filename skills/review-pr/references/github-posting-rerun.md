@@ -54,7 +54,7 @@ Before selecting a branch, derive `CURRENT_THREADED_FINDING_IDS` from the `ids.j
 
 - the validated current cache records `publication_evidence.publication_mode: threaded`;
 - `last_posted_review_node_id` and `last_posted_review_id` equal the candidate prior review;
-- when `IS_SELF_REVIEW=true`, the cache's `last_posted_verdict` equals the current semantic verdict;
+- when `IS_SELF_REVIEW=true` or `REQUIRED_REVIEW_STATE` is `COMMENTED`, the cache's `last_posted_verdict` equals the current semantic verdict;
 - every ID in `CURRENT_THREADED_FINDING_IDS` has exactly one `posted_comments` entry with non-empty `github_thread_id`, `review_node_id == PRIOR_REVIEW_NODE_ID`, and `review_database_id == PRIOR_REVIEW_DB_ID`;
 - no `ids.json` entry has tier `existing`: a kept correction ships only in its thread reply, which needs a pending review.
 
@@ -64,7 +64,7 @@ Treat missing ownership fields, multiple matches, an unvalidated cache contract,
 
 - **No prior tagged review** → fall through to Step 4 (Phase A: create new pending review).
 - **Prior tagged review found, submittedAt is within 30 days, its state matches the required GitHub state, AND it is thread-complete** → ROLLING-REVIEW path. Skip Steps 4-6. Use Step 4-rolling only to update the body; no new thread is needed.
-- **Prior self-review has a different semantic verdict** → create a fresh pending review through Step 4. Both verdicts have GitHub state `COMMENTED`, so state equality alone cannot make a reversal safe to roll onto the old threads.
+- **Prior self-review, or prior `needs-clarification` or held `approve-with-warnings` review, has a different semantic verdict** → create a fresh pending review through Step 4. Both verdicts have GitHub state `COMMENTED`, so state equality alone cannot make a reversal safe to roll onto the old threads.
 - **Prior tagged review found but any current file-referenced finding lacks a thread owned by that review** → create a fresh pending review through Step 4 with the complete current finding set. This covers both line-level and file-level additions; submitted reviews cannot accept new pending-review threads.
 - **Prior tagged review found but its state differs from the required GitHub state** → create a fresh review through Step 4. Updating a submitted review body cannot change its state among `APPROVED`, `CHANGES_REQUESTED`, and `COMMENTED`.
 - **Prior tagged review found BUT submittedAt > 30 days ago** → treat as legacy, fall through to Step 4 (new review). Don't try to edit reviews older than a month. They likely belong to a different commit history.
@@ -81,13 +81,21 @@ If `last_posted_review_id` exists in cache, map the last-posted body verdict thr
 LAST_POSTED_REVIEW_ID=$(jq -r '.last_posted_review_id // empty' "$CACHE_FILE")
 if [ -n "$LAST_POSTED_REVIEW_ID" ]; then
   LAST_POSTED_STATE=$(gh api "repos/<owner>/<repo>/pulls/<num>/reviews/$LAST_POSTED_REVIEW_ID" --jq .state)
+  LAST_POSTED_BODY=$(gh api "repos/<owner>/<repo>/pulls/<num>/reviews/$LAST_POSTED_REVIEW_ID" --jq .body)
   LAST_POSTED_BODY_VERDICT=$(
-    gh api "repos/<owner>/<repo>/pulls/<num>/reviews/$LAST_POSTED_REVIEW_ID" --jq .body |
-      awk '/^## PR Review: #[0-9]+$/ { if (getline > 0 && (($1 == "✅" && $2 == "approve") || ($1 == "❌" && $2 == "request-changes")) && $3 == "|") print $2; exit }'
+    printf '%s\n' "$LAST_POSTED_BODY" |
+      awk '/^## PR Review: #[0-9]+$/ { if (getline > 0 && (($1 == "✅" && $2 == "approve") || ($1 == "⚠️" && $2 == "approve-with-warnings") || ($1 == "❌" && $2 == "request-changes") || ($1 == "❓" && $2 == "needs-clarification")) && $3 == "|") print $2; exit }'
   )
   case "$LAST_POSTED_BODY_VERDICT" in
     approve) LAST_POSTED_BODY_REQUIRED_STATE=APPROVED ;;
+    approve-with-warnings)
+      if printf '%s' "$LAST_POSTED_BODY" | grep -qF "The formal approval follows once every merge-critical item above lands."; then
+        LAST_POSTED_BODY_REQUIRED_STATE=COMMENTED
+      else
+        LAST_POSTED_BODY_REQUIRED_STATE=APPROVED
+      fi ;;
     request-changes) LAST_POSTED_BODY_REQUIRED_STATE=CHANGES_REQUESTED ;;
+    needs-clarification) LAST_POSTED_BODY_REQUIRED_STATE=COMMENTED ;;
     *) LAST_POSTED_BODY_REQUIRED_STATE=UNKNOWN ;;
   esac
   if [ "$IS_SELF_REVIEW" = "true" ] && [ "$LAST_POSTED_BODY_REQUIRED_STATE" != "UNKNOWN" ]; then
