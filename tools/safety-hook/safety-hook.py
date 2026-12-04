@@ -86,8 +86,24 @@ QUOTE_OR_COMMENT = re.compile(r"'[^']*'|\"[^\"]*\"|(?:^|(?<=\s))#[^\n]*", re.MUL
 BACKGROUND_AMPERSAND = re.compile(r"(?<![&<>|])&(?![&>])")
 TRAILING_AMPERSAND = re.compile(r"\s*&(?![&>])")
 ECHO_FLAGS = re.compile(r"^-[neE]+$")
-ESCAPE_SEQUENCE = re.compile(r"\\(.)", re.DOTALL)
-ESCAPED_CHARACTERS = {"n": "\n", "t": "\t", "\\": "\\"}
+SHELL_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|c.|[0-7]{1,3}|.)", re.DOTALL)
+ECHO_ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|c.|0[0-7]{0,3}|.)", re.DOTALL)
+ESCAPED_CHARACTERS = {
+    "n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b", "E": "\x1b", "\\": "\\",
+    "'": "'", '"': '"', "?": "?",
+}
+GIT_COMMAND_CONFIG = re.compile(
+    r"^(?:alias\.|core\.(?:fsmonitor|sshcommand|pager|editor|hookspath|askpass|gitproxy|alternaterefscommand)"
+    r"|sequence\.editor|pager\.|diff\.external|diff\.[^.]+\.(?:command|textconv)|merge\.[^.]+\.driver|credential\."
+    r"|filter\.|gpg\.(?:[\w-]+\.)?program|ssh\.variant|uploadpack\.|include(?:if)?\.|(?:diff|merge)tool\."
+    r"|remote\.[^.]+\.(?:uploadpack|receivepack|vcs)|[\w.-]*\.textconv)",
+    re.IGNORECASE,
+)
+GIT_HARMLESS_CONFIG_VALUES = {"", "cat", "less", "more", "true", "false", ":", "0", "1", "yes", "no", "on", "off"}
+GIT_CONFIG_ENVIRONMENT = re.compile(r"^GIT_CONFIG_(?:PARAMETERS|KEY_\d+)=")
+EVAL_DIRECTORY_CHANGE = re.compile(r"(?<![\w-])(?:cd|pushd|popd)(?![\w-])")
+MAX_CODE_POINT = 0x10FFFF
+CONTROL_CHARACTER_MASK = 0x1F
 RUNLEVEL = re.compile(r"^[0-6sSqQ]$")
 INIT_COMMANDS = {"init", "telinit", "/sbin/init", "/usr/sbin/init", "/sbin/telinit", "/usr/sbin/telinit"}
 FIND_NON_FILTERS = {
@@ -376,7 +392,7 @@ class CommandParser:
                 end += 2 if text[end] == "\\" else 1
             if end >= len(text):
                 raise ParseError("unclosed $' quote")
-            self.append(text[index + 2:end])
+            self.append(decode_escapes(text[index + 2:end]))
             self.is_word_quoted = True
             self.index = end + 1
         else:
@@ -467,6 +483,8 @@ def resolve_path(raw, cwd):
             expanded = expanded.replace(variable, cwd)
     if expanded == "~" or expanded.startswith("~/"):
         expanded = HOME + expanded[1:]
+    elif expanded.startswith("~"):
+        expanded = os.path.expanduser(expanded)
     if "$" in expanded or "`" in expanded or expanded.startswith("~") or BRACE_EXPANSION.search(expanded):
         return None
     if not os.path.isabs(expanded):
@@ -652,10 +670,29 @@ def check_service(arguments, call):
         raise Blocked("service changes a system service")
 
 
+def git_config_settings(arguments):
+    settings = []
+    index = 0
+    while index < len(arguments) and arguments[index].startswith("-"):
+        option = arguments[index]
+        following = arguments[index + 1] if index + 1 < len(arguments) else ""
+        if option == "-c":
+            key, _, value = following.partition("=")
+            settings.append((key.strip(), value.strip()))
+        elif option == "--config-env" or option.startswith("--config-env="):
+            setting = following if option == "--config-env" else option.split("=", 1)[1]
+            settings.append((setting.split("=", 1)[0].strip(), None))
+        index += 2 if option in GIT_VALUE_OPTIONS else 1
+    return settings
+
+
 def check_git(arguments, call):
-    for index, option in enumerate(arguments[:-1]):
-        if option in ("-c", "--config-env") and arguments[index + 1].lower().startswith("alias."):
-            raise Blocked("a git alias defined with -c can hide the real subcommand")
+    environment = call.segment.words if call.segment is not None else []
+    if any(GIT_CONFIG_ENVIRONMENT.match(word) for word in environment):
+        raise Blocked("GIT_CONFIG_* environment settings can run another command")
+    for key, value in git_config_settings(arguments):
+        if GIT_COMMAND_CONFIG.match(key) and (value is None or value.lower() not in GIT_HARMLESS_CONFIG_VALUES):
+            raise Blocked(f"git -c {key} can run another command or hide the real subcommand")
     rest = skip_options(arguments, GIT_VALUE_OPTIONS)
     if not rest:
         return
@@ -1062,8 +1099,20 @@ def is_background_loop(text):
         position = end.end()
 
 
-def decode_escapes(text):
-    return ESCAPE_SEQUENCE.sub(lambda match: ESCAPED_CHARACTERS.get(match.group(1), match.group(0)), text)
+def decode_escape(match):
+    code = match.group(1)
+    if code[0] in "xuU" and len(code) > 1:
+        value = int(code[1:], 16)
+        return chr(value) if value <= MAX_CODE_POINT else match.group(0)
+    if code[0] == "c" and len(code) > 1:
+        return chr(ord(code[1]) & CONTROL_CHARACTER_MASK)
+    if code[0] in "01234567":
+        return chr(int(code, 8) % 256)
+    return ESCAPED_CHARACTERS.get(code, match.group(0))
+
+
+def decode_escapes(text, pattern=SHELL_ESCAPE):
+    return pattern.sub(decode_escape, text)
 
 
 def emitted_texts(words, input_texts):
@@ -1077,10 +1126,10 @@ def emitted_texts(words, input_texts):
             flags.append(arguments[0])
             arguments = arguments[1:]
         text = " ".join(arguments)
-        return [text, decode_escapes(text)] if any("e" in flag for flag in flags) else [text]
+        return [text, decode_escapes(text, ECHO_ESCAPE)] if any("e" in flag for flag in flags) else [text]
     if program == "printf":
         text = " ".join(arguments)
-        return [text, decode_escapes(text)]
+        return [text, decode_escapes(text), decode_escapes(text, ECHO_ESCAPE)]
     if program == "cat" and all(argument == "-" for argument in positionals(arguments)):
         return list(input_texts)
     return []
@@ -1188,6 +1237,8 @@ def changed_directory(command, cwd, is_cdpath_set):
     program = command[0] if command else ""
     if program == "popd":
         return None
+    if program == "eval":
+        return None if any(EVAL_DIRECTORY_CHANGE.search(argument) for argument in command[1:]) else cwd
     if program not in ("cd", "pushd"):
         return cwd
     targets = [argument for argument in command[1:] if argument not in ("-L", "-P", "-e", "-@", "--")]
