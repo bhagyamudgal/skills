@@ -11,7 +11,7 @@ It fixes nothing itself. `fix-pr-review` owns reviews and threads, `fix-ci` owns
 
 ## 1. Bind the PR
 
-Bind the PR the way `fix-ci` step 1 does, which also records the head remote, branch owner and expected remote SHA that a merge push in step 5 needs. Record `headRefOid` as the **starting head** and the current time as the **watch start**, and print both in your first message so a compaction summary keeps them. When an earlier `watch-pr` report for this PR is in the conversation, the review IDs it handled stay handled. When `state` is not `OPEN`, report it and stop.
+Bind the PR the way `fix-ci` step 1 does, which also records the head remote, branch owner and expected remote SHA that a merge push in step 5 needs. Record `headRefOid` as the **starting head** and the current time as the **watch start**, and print both in your first message so a compaction summary keeps them. The review IDs that every earlier `watch-pr` report for this PR in the conversation handled stay handled. When `done`'s readiness card hands the PR back after a Clean report, keep that report's starting head and watch start instead, so the push budget keeps counting from the first watch. When `state` is not `OPEN`, report it and stop.
 
 Only the thread that owns the PR watches it. A delegated child (reviewer, `delegate_task` child, subagent) never runs this skill. It reports to its parent, which watches.
 
@@ -91,7 +91,7 @@ Before reporting, call `unwatch_pull_request` on the PR. On clean, print the rep
 
 Chat only, in this order:
 
-1. The stop reason, the head SHA, and the PR link.
+1. The stop reason, the head SHA, the starting head, the watch start, and the PR link.
 2. One line per round: what triggered it, the review IDs it handled, what was fixed, and the commit SHA it pushed, or `no push`.
 3. Every thread closed without a code change, dismissed or deferred, with its link and reason, every reply a `User` account other than the watch's own left in a resolved thread after the watch start, and every pre-watch review with a body that rule 3 counted as handled.
 4. Parked questions, one per line with its thread link.
