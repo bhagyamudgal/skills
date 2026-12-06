@@ -428,6 +428,8 @@ Use honest reporting as the test. If the completion report would contain a known
 
 **Merge PRs with a merge commit by running `gh pr merge --merge`.** Never use `--squash` or `--rebase` unless I give different instructions for a specific repo. A `(#N)` suffix on subject lines does not prove squash merging because that style survives every strategy. Never infer the merge method from git log. Ask if a repo appears to use a different rule.
 
+This matters most for long-lived branch promotions such as dev to main. A squash there puts a commit on main that dev never gets, so the next promotion PR conflicts in every file touched since. When someone else merges, remind them to pick "Create a merge commit". When a promotion PR conflicts with no direct commits on main, check `git log origin/dev..origin/main` for a single-parent squash commit, confirm `git diff origin/main <squashed PR head>` is empty, then record it with `git merge -s ours origin/main` on a branch off dev and merge that into dev with a merge commit.
+
 ### PR and commit hygiene
 
 - **Close every review thread you fix.** After the fix commit is pushed, reply on that thread with the commit SHA and what changed, then resolve the conversation. An open thread reads as unaddressed. Leave one open only when you disagree with it, and say why in the reply.
