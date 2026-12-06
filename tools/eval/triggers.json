@@ -269,6 +269,19 @@
       "expect": "fix-pr-review",
       "why": "COLLISION: a PR with review findings and no CI mention stays with fix-pr-review; fix-ci must not take it" },
 
+    { "utterance": "babysit https://github.com/acme/shop/pull/42 until the reviews are clean",
+      "expect": "watch-pr",
+      "why": "the loop request this skill exists for, which keeps a PR bound across review rounds rather than one fix pass" },
+
+    { "utterance": "watch this PR and keep fixing the coderabbit rounds until it approves",
+      "expect": "watch-pr",
+      "why": "repeated CodeRabbit rounds route to the loop, not to a single fix-pr-review pass" },
+
+    { "utterance": "check https://github.com/acme/shop/pull/42#discussion_r1873310",
+      "expect": "fix-pr-review",
+      "forbid": "watch-pr",
+      "why": "COLLISION: one discussion URL is a single fix pass; watch-pr must not take it just because a PR is involved" },
+
     { "utterance": "resolve conflicts on https://github.com/acme/shop/pull/42, it can't merge into dev",
       "expect": "resolving-merge-conflicts",
       "why": "a conflict request before any merge has started still routes here; the skill starts the merge itself" },

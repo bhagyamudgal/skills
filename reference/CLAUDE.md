@@ -416,7 +416,7 @@ Stop and ask anyway when:
 - The change involves a DB migration, a destructive or irreversible operation, or a force-push
 - The branch is tool-generated, such as `t3code/*`, `claude/*`, `agent/*`, or `session/*`. Rename it before committing instead of asking for permission.
 
-**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, watch the checks and drive them to green without waiting for instructions. Run `gh pr checks <number> --watch --fail-fast` through a backgrounded Bash call so the session remains usable. Never park a turn on a blocking wait.
+**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It drives CI to green and works each round of outside review until every reviewer has seen the head and no thread is open. Never park a turn on a blocking wait.
 
 When a check goes red, on my PR or anyone's, run `/fix-ci`. It owns reading the failing log first, the one-rerun budget, fixing forward without force-push or a weakened check, the preflight before pushing, and the stop after two fix rounds.
 
