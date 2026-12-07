@@ -174,6 +174,16 @@ class OpenCodeDatabaseTest(unittest.TestCase):
             (CREATED_MS, json.dumps({"name": "skill", "state": {"input": {"id": "done"}}})))])
         self.assertEqual([event["session"] for event in events], ["root"])
 
+    def test_older_part_rows_name_the_skill_under_input_id(self):
+        events = self.scan([
+            ("create table session (id text, directory text, parent_id text)",),
+            ("create table part (id text, message_id text, session_id text, time_created integer, data text)",),
+            ("insert into session values ('s1', '/w/app', null)",),
+            ("insert into part values ('p2', 'm1', 's1', ?, ?)", (CREATED_MS, json.dumps(
+                {"type": "tool", "tool": "skill", "state": {"input": {"id": "done"}}}))),
+        ])
+        self.assertEqual([(event["skill"], event["how"]) for event in events], [("done", "model")])
+
     def test_reading_a_skill_file_directly_counts_as_a_load(self):
         events = self.scan([
             ("create table session (id text, directory text, parent_id text)",),

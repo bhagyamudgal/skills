@@ -209,7 +209,8 @@ def root_sessions(database, tables):
 def opencode_queries(tables):
     queries = []
     if "part" in tables:
-        queries.append(("model", """select id, session_id, time_created, json_extract(data,'$.state.input.name')
+        queries.append(("model", """select id, session_id, time_created,
+            coalesce(json_extract(data,'$.state.input.name'), json_extract(data,'$.state.input.id'))
             from part where time_created >= ? and json_extract(data,'$.tool')='skill'"""))
         queries.append(("file-read", """select id, session_id, time_created, json_extract(data,'$.tool')||' '||json_extract(data,'$.state.input')
             from part where time_created >= ? and json_extract(data,'$.tool') in ('read','bash') and data like '%SKILL.md%'"""))
