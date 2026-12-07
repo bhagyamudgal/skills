@@ -19,10 +19,11 @@ FILES=$(printf '%s\n%s\n%s' "$(git ls-files 'apps' 'packages' 'src' 2>/dev/null)
 
 # 0. Clones that involve a touched file or a sibling, old ones included. The
 #    whole tree is scanned, so a copy of an untouched file is still found. A
-#    root-level file counts alone, since its siblings would be the whole repo.
+#    touched file is always listed, tracked or not, and a root-level one counts
+#    alone, since its siblings would be the whole repo.
 OUT=$(mktemp -d)
 npx jscpd@5 . --reporters json --output "$OUT" --silent >/dev/null
-printf '%s\n' "$TOUCHED" | while IFS= read -r f; do [ -n "$f" ] || continue; d=$(dirname -- "$f"); if [ "$d" = . ]; then printf '%s\n' "$f"; else git ls-files -- "$d"; fi; done | sort -u > "$OUT/scope"
+printf '%s\n' "$TOUCHED" | while IFS= read -r f; do [ -n "$f" ] || continue; d=$(dirname -- "$f"); printf '%s\n' "$f"; [ "$d" = . ] || git ls-files -- "$d"; done | sort -u > "$OUT/scope"
 jq -r --rawfile scope "$OUT/scope" '
   ($scope | split("\n") | map(select(length > 0))) as $files
   | .duplicates[]
