@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import pathlib
 import re
 import sqlite3
 import subprocess
@@ -488,57 +489,88 @@ def gather_codex_sessions(repo_basename, start, end, tz):
     return found, errors
 
 
+def parse_json_object(raw):
+    try:
+        value = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def legacy_opencode_prompts(conn, session_id):
+    rows = conn.execute(
+        "SELECT m.data, p.data, p.time_created FROM part p "
+        "JOIN message m ON m.id = p.message_id "
+        "WHERE p.session_id = ?", (session_id,)
+    ).fetchall()
+    for message_data, part_data, part_ms in rows:
+        if parse_json_object(message_data).get("role") != "user":
+            continue
+        part = parse_json_object(part_data)
+        if part.get("type") == "text":
+            yield part_ms, part.get("text")
+
+
+def v2_opencode_prompts(conn, session_id):
+    rows = conn.execute(
+        "SELECT data, time_created FROM session_message "
+        "WHERE session_id = ? AND type = 'user' ORDER BY seq", (session_id,)
+    ).fetchall()
+    for message_data, message_ms in rows:
+        yield message_ms, parse_json_object(message_data).get("text")
+
+
+OPENCODE_PROMPT_READERS = {"session": legacy_opencode_prompts, "session_v2": v2_opencode_prompts}
+
+
+def opencode_session_rows(conn):
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    session_tables = [table for table in OPENCODE_PROMPT_READERS if table in tables]
+    if not session_tables:
+        raise sqlite3.OperationalError(f"no such table: {' or '.join(OPENCODE_PROMPT_READERS)}")
+    sessions = {}
+    for table in session_tables:
+        for session_id, directory, title, updated_ms in conn.execute(
+            f"SELECT id, directory, title, time_updated FROM {table}"
+        ):
+            sessions[session_id] = (table, directory, title, updated_ms)
+    return sessions
+
+
 def gather_opencode_sessions(repo_basename, start, end, tz):
     found = []
     errors = []
     if not os.path.isfile(OPENCODE_DB):
         return found, []
     try:
-        conn = sqlite3.connect(OPENCODE_DB)
+        conn = sqlite3.connect(f"{pathlib.Path(OPENCODE_DB).absolute().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error as exc:
         return found, [f"opencode db: {exc}"]
     try:
-        rows = conn.execute(
-            "SELECT id, directory, title, time_created, time_updated FROM session"
-        ).fetchall()
+        sessions = opencode_session_rows(conn)
     except sqlite3.Error as exc:
         conn.close()
         return found, [f"opencode session query: {exc}"]
     lo_ms = int((start - timedelta(days=1)).timestamp() * 1000)
-    for session_id, directory, title, created_ms, updated_ms in rows:
+    for session_id, (table, directory, title, updated_ms) in sessions.items():
         if (updated_ms or 0) < lo_ms:
             continue
         if repo_basename.lower() not in (directory or "").lower():
             continue
         try:
-            parts = conn.execute(
-                "SELECT m.data, p.data, p.time_created FROM part p "
-                "JOIN message m ON m.id = p.message_id "
-                "WHERE p.session_id = ?", (session_id,)
-            ).fetchall()
+            raw_prompts = list(OPENCODE_PROMPT_READERS[table](conn, session_id))
         except sqlite3.Error:
             continue
         prompts = []
-        for message_data, part_data, part_ms in parts:
+        for prompt_ms, text in raw_prompts:
             try:
-                part_dt = datetime.fromtimestamp((part_ms or 0) / 1000, tz=tz)
+                prompt_dt = datetime.fromtimestamp((prompt_ms or 0) / 1000, tz=tz)
             except (OSError, OverflowError, ValueError):
                 continue
-            if not (start <= part_dt <= end):
+            if not (start <= prompt_dt <= end):
                 continue
-            try:
-                message = json.loads(message_data or "{}")
-            except json.JSONDecodeError:
-                continue
-            if message.get("role") != "user":
-                continue
-            try:
-                part = json.loads(part_data or "{}")
-            except json.JSONDecodeError:
-                continue
-            if part.get("type") != "text" or not part.get("text", "").strip():
-                continue
-            prompts.append(part.get("text", "").strip()[:400])
+            if isinstance(text, str) and text.strip():
+                prompts.append(text.strip()[:400])
         if prompts:
             found.append({
                 "agent": "opencode",
