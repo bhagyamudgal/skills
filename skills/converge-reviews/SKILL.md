@@ -14,7 +14,8 @@ I require all of these before I start.
 - Originating request or ticket.
 - Review base and current head, or the equivalent local baseline.
 - Exact scope paths and current content/diff hash.
-- Reviewer roster and lenses.
+- Reviewer roster and lenses this round dispatched.
+- For a round that re-reviews fixes, the finding IDs those fixes address.
 - Findings with stable IDs, severity, source reviewer, evidence, and disposition.
 - Any prior convergence ledger.
 
@@ -24,7 +25,7 @@ When the caller already owns richer finding state, I reference its artifact and 
 
 ## 2. Identify scope and coverage
 
-A stable scope is the canonical hash of the originating request, review baseline, sorted paths, reviewer roster, and lenses. I record the current content/diff hash as the reviewed snapshot and on each coverage entry.
+A stable scope is the canonical hash of the originating request and review baseline. Its `paths` and `reviewers` keep the round that opened it and never shrink. Each round's dispatched reviewers and covered paths go into `coverage` entries tagged with that round, so a smaller roster or path set changes coverage, never the scope ID. I record the current content/diff hash as the reviewed snapshot and on each coverage entry.
 
 I keep convergence state in the caller's existing authorized review artifact. When that artifact is JSON, such as `/review-pr`'s `.claude/review-state/<pr>.json`, I hand the block back as JSON, an object under a top-level `convergence` key holding exactly the fields listed below, and the caller saves it with its own writer; I never write into it myself. When none exists and the workflow is authorized to maintain local review state, I use `.claude/review-state/local-<scope-id>.yml` and keep that directory ignored. Otherwise I render the block inline without creating a file. The block holds only these fields:
 
@@ -34,8 +35,8 @@ convergence:
   origin: <request or ticket>
   baseline: <base SHA or local baseline>
   snapshot: <head and content/diff hash>
-  paths: [<reviewed paths>]
-  reviewers: [<reviewer and lens>]
+  paths: [<paths the opening round reviewed>]
+  reviewers: [<reviewer and lens the opening round dispatched>]
   round: <1..3>
   coverage: [<path or component, lens, reviewed hash, source round>]
   findings: [<finding ID, severity, normalized_status, disposition, source>]
@@ -44,11 +45,11 @@ convergence:
   next_action: <exact next action>
 ```
 
-The same snapshot and contract reuses the recorded result without incrementing the round. Fixes for recorded findings advance the same scope. A new requirement, new review lens, or materially new component creates a child scope at round 1. The child inherits active blockers on unchanged parent coverage and cannot reset a capped parent. Cosmetic, generated, and unrelated changes neither reset the round nor invalidate coverage.
+The same snapshot and contract reuses the recorded result without incrementing the round. A round that re-reviews fixes for recorded findings advances the same scope at any roster or path size. A lens or path it adds that the opening round lacked becomes new coverage at that round. A new requirement, or a new review lens or materially new component outside fix work, creates a child scope at round 1, whose ID hashes the parent scope ID with that requirement, lens, or component. The child inherits active blockers on unchanged parent coverage and cannot reset a capped parent. Cosmetic, generated, and unrelated changes neither reset the round nor invalidate coverage.
 
-I invalidate only coverage whose reviewed content, path, or lens changed, and keep unaffected reviewer evidence until its covered content changes.
+I invalidate only coverage whose reviewed content, path, or lens changed, and keep unaffected reviewer evidence until its covered content changes. In a round that re-reviews fixes, and in the targeted closure check, the reviewers the caller dispatched over the changed content are its required coverage. A lens left off closes its coverage of that content at that point instead of awaiting re-review.
 
-**Gate.** Each coverage entry is either reused with a matching hash and contract or marked for re-review.
+**Gate.** Each coverage entry is reused with a matching hash and contract, marked for re-review, or closed by a fix-delta round or closure check that left its lens off.
 
 ## 3. Reconcile the round
 
