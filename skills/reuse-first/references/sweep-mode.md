@@ -4,7 +4,7 @@ The pre-creation search only sees what you were about to write. It cannot see wh
 
 Scope it to every file the task touched plus their siblings, not the diff.
 
-Prefer a real clone detector for copied blocks. `jscpd` does Rabin-Karp fingerprinting over token streams and finds cross-file copies in milliseconds, so you never guess which files to compare, which is the part of a manual sweep that fails silently. If the repo has it wired up, run it; if not, one `npx jscpd@5 <paths> --reporters console` is usually worth it before hand-rolling greps. Use the canonical `jscpd@5`, the official Rust rewrite, shipped as a self-contained native binary through npm, cargo, brew or curl. Not the third-party `jscpd-rs` port, which is a separate project and benchmarks slower.
+Prefer a real clone detector for copied blocks. `jscpd` does Rabin-Karp fingerprinting over token streams and finds cross-file copies in milliseconds, so you never guess which files to compare, which is the part of a manual sweep that fails silently. If the repo has it wired up, run it; if not, `npx jscpd@5` is usually worth it before hand-rolling greps. Do not pass only the touched paths. jscpd then compares them with one another and misses a touched file's copy of an untouched one. Scan the whole source tree with the JSON reporter instead, then keep the clones that involve a touched file or one of its siblings, as check 0 below does. That one recipe works for committed, uncommitted and mixed work, reports clones that existed before the branch as well as new ones, and writes no baseline file. To see which hits the branch added, also run `npx jscpd@5 --baseline-from-ref "$BASE" .`, which needs 5.1.1 or later and refuses to run alongside a `baseline` setting, so point it at a config without that key. It also flags old clones whose extent shifted, so read each hit before reporting it. Never set `crossFormats` to the `js-ts` preset, because it strips TypeScript types before comparing, so duplicated `type` blocks disappear. Group `typescript,tsx` instead. Use the canonical `jscpd@5`, the official Rust rewrite, shipped as a self-contained native binary through npm, cargo, brew or curl. Not the third-party `jscpd-rs` port, which is a separate project and benchmarks slower.
 
 It will not find the classes below, so still run them. A literal duplicating a named constant, and a fact duplicated between docs and code, both stay invisible to token-level detection.
 
@@ -16,6 +16,20 @@ TOUCHED=$(git diff --name-only "$BASE" -- . 2>/dev/null; git ls-files --others -
 SIBLINGS=$(printf '%s\n' "$TOUCHED" | while IFS= read -r f; do [ -n "$f" ] && dirname -- "$f"; done | sort -u | while IFS= read -r d; do git ls-files -- "$d"; done)
 FILES=$(printf '%s\n%s\n%s' "$(git ls-files 'apps' 'packages' 'src' 2>/dev/null)" "$TOUCHED" "$SIBLINGS" | grep -vE '\.d\.ts$' | sort -u)
 [ -n "$FILES" ] || FILES=$(git ls-files | grep -vE '\.d\.ts$')
+
+# 0. Clones that involve a touched file or a sibling, old ones included. The
+#    whole tree is scanned, so a copy of an untouched file is still found. A
+#    touched file is always listed, tracked or not, and a root-level one counts
+#    alone, since its siblings would be the whole repo.
+OUT=$(mktemp -d)
+npx jscpd@5 . --reporters json --output "$OUT" --silent >/dev/null
+printf '%s\n' "$TOUCHED" | while IFS= read -r f; do [ -n "$f" ] || continue; d=$(dirname -- "$f"); printf '%s\n' "$f"; [ "$d" = . ] || git ls-files -- "$d"; done | sort -u > "$OUT/scope"
+jq -r --rawfile scope "$OUT/scope" '
+  ($scope | split("\n") | map(select(length > 0))) as $files
+  | .duplicates[]
+  | select(any(.firstFile.name, .secondFile.name; IN($files[])))
+  | "\(.firstFile.name):\(.firstFile.start) <-> \(.secondFile.name):\(.secondFile.start) (\(.lines) lines)"' \
+  "$OUT/jscpd-report.json"
 
 # 1. Literals repeated 3+ times: the ones worth naming, or already named
 #    somewhere you never searched because a name search cannot find a value.
@@ -37,7 +51,7 @@ git diff -U0 "$BASE" \
     done
 ```
 
-Do not hand-roll a check for near-identical function bodies. A grep over declaration lines dedupes on text that contains the name, so two helpers with different names, the case worth finding, can never collide, and the check quietly reports nothing while looking like it ran. Structural similarity needs a clone detector. That is what `jscpd` above is for.
+Do not hand-roll a check for near-identical function bodies. A grep over declaration lines dedupes on text that contains the name, so two helpers with different names, the case worth finding, can never collide, and the check quietly reports nothing while looking like it ran. Structural similarity needs a clone detector. That is what `jscpd` above is for. Add `--ignore-identifiers` for this case. It treats names as equal, so a helper copied and renamed still matches. It is noisier, so use it in the sweep, not in a CI gate.
 
 `jscpd` also skips repeated sequences shorter than its minimum clone size. So for every function or API the diff calls at 3 or more sites, read the lines around each call with `printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 grep -n -C3 -F '<callee>('` and compare them across sites. The same 3-line sequence at every site, for example a set-state call followed by a notify call at 7 call sites, is one helper the sweep should report.
 
