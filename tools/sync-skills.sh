@@ -9,7 +9,7 @@ SKILLS_SYNC_MAX_AGE_SEC="${SKILLS_SYNC_MAX_AGE_SEC:-86400}"
 SKILLS_SYNC_LOCK_DIR="${SKILLS_SYNC_LOCK_DIR:-$SKILLS_SYNC_STATE_DIR/sync.lock}"
 
 prefer_tool_dirs() {
-  for bin_dir in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/.nvm/versions/node/"*/bin; do
+  for bin_dir in /usr/local/bin /opt/homebrew/bin "$HOME/.nvm/versions/node/"*/bin; do
     [ -d "$bin_dir" ] || continue
     case ":$PATH:" in
       *":$bin_dir:"*) ;;
@@ -23,6 +23,13 @@ prefer_tool_dirs() {
       *) PATH="$PATH:$bin_dir" ;;
     esac
   done
+  firewall_shim_dir="$HOME/.local/bin"
+  if [ -d "$firewall_shim_dir" ]; then
+    case "$PATH:" in
+      "$firewall_shim_dir:"*) ;;
+      *) PATH="$firewall_shim_dir:$PATH" ;;
+    esac
+  fi
   export PATH
 }
 
