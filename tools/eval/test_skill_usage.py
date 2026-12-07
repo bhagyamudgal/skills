@@ -205,6 +205,17 @@ class ClassifyTest(unittest.TestCase):
         with mock.patch.object(skill_usage, "AUTHORING_ROOTS", {pathlib.PurePath("/Users/x/code/skills")}):
             self.assertEqual(skill_usage.classify_cwd("/Users/x/code/skills/tools/eval")[0], "authoring")
 
+    def test_unrelated_repo_named_like_this_one_is_interactive(self):
+        with mock.patch.object(skill_usage, "AUTHORING_PROJECTS", {"skills"}):
+            self.assertEqual(skill_usage.classify_cwd("/home/u/other/skills")[0], "interactive")
+
+    def test_deleted_worktree_of_this_repo_is_authoring(self):
+        with mock.patch.object(skill_usage, "AUTHORING_PROJECTS", {"skills"}):
+            self.assertEqual(skill_usage.classify_cwd("/Users/x/.t3/worktrees/skills/t3-gone")[0], "authoring")
+
+    def test_installed_skill_folders_are_authoring(self):
+        self.assertEqual(skill_usage.classify_cwd(str(skill_usage.SKILL_DIRS["agents"] / "done"))[0], "authoring")
+
     def test_temporary_directories_match_at_path_boundaries(self):
         kinds = {cwd: skill_usage.classify_cwd(cwd)[0] for cwd in ("/tmp", "/tmp/job", "/tmp-project/app")}
         self.assertEqual(kinds, {"/tmp": "automated", "/tmp/job": "automated", "/tmp-project/app": "interactive"})

@@ -47,8 +47,9 @@ def main_checkout(root):
     return pathlib.Path(result.stdout.strip()).parent if result.returncode == 0 else root
 
 
-AUTHORING_ROOTS = {REPO_ROOT, main_checkout(REPO_ROOT)}
-AUTHORING_PROJECTS = {root.name for root in AUTHORING_ROOTS}
+MAIN_CHECKOUT = main_checkout(REPO_ROOT)
+AUTHORING_ROOTS = {REPO_ROOT, MAIN_CHECKOUT, SKILL_DIRS["agents"]}
+AUTHORING_PROJECTS = {MAIN_CHECKOUT.name}
 
 
 def make_event(tool, session, cwd, timestamp, skill, how, key):
@@ -283,7 +284,8 @@ def classify_cwd(cwd):
     if any(marker in cwd for marker in AUTOMATED_CWD_MARKERS) or any(path.is_relative_to(root) for root in AUTOMATED_CWD_ROOTS):
         return "automated", None
     project = project_of(cwd)
-    if project in AUTHORING_PROJECTS or any(path.is_relative_to(root) for root in AUTHORING_ROOTS):
+    is_worktree_of_this_repo = bool(T3_WORKTREE_RE.search(cwd)) and project in AUTHORING_PROJECTS
+    if is_worktree_of_this_repo or any(path.is_relative_to(root) for root in AUTHORING_ROOTS):
         return "authoring", project
     return "interactive", project
 
