@@ -51,6 +51,12 @@ class PreferToolDirsTest(unittest.TestCase):
     def test_inherited_shim_dir_still_precedes_fnm_npx(self):
         self.assert_node_and_sfw_reachable_behind_shim(f"{self.firewall_shim_dir}:{SYSTEM_PATH}")
 
+    def test_inherited_shim_dir_still_precedes_prepended_nvm_node(self):
+        nvm_node_dir = self.home / ".nvm" / "versions" / "node" / "v1" / "bin"
+        nvm_node_dir.mkdir(parents=True)
+        path = path_after_prefer_tool_dirs(self.home, f"{self.firewall_shim_dir}:{SYSTEM_PATH}")
+        self.assertLess(path.index(str(self.firewall_shim_dir)), path.index(str(nvm_node_dir)))
+
 
 if __name__ == "__main__":
     unittest.main()
