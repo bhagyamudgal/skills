@@ -202,6 +202,21 @@ class SummarizeTest(unittest.TestCase):
         rows = skill_usage.summarize(events, {})
         self.assertEqual([(row["name"], row["sessions"], row["claude"]) for row in rows], [("rams", 1, 1)])
 
+    def test_automated_and_authoring_sessions_count_only_in_their_own_columns(self):
+        skill_usage.classify_cwd.cache_clear()
+        self.addCleanup(skill_usage.classify_cwd.cache_clear)
+        events = [skill_usage.make_event("codex", "s1", "/tmp/job", "2026-11-02T10:00:00Z", "rams", "user", "k1"),
+                  skill_usage.make_event("claude", "s2", "/Users/x/code/skills", "2026-11-02T10:00:00Z", "rams", "model", "k2"),
+                  skill_usage.make_event("claude", "s3", "/w/app", "2026-11-01T10:00:00Z", "rams", "model", "k3")]
+        with mock.patch.object(skill_usage, "AUTHORING_ROOTS", {pathlib.PurePath("/Users/x/code/skills")}):
+            row = skill_usage.summarize(events, {})[0]
+        columns = {key: row[key] for key in ("sessions", "automated", "authoring", "typed", "last")}
+        self.assertEqual(columns, {"sessions": 1, "automated": 1, "authoring": 1, "typed": 0, "last": "2026-11-01"})
+
+    def test_typed_name_that_is_neither_installed_nor_loaded_adds_no_row(self):
+        events = [skill_usage.make_event("codex", "s1", "/w/app", STAMP, "ghost-skill", "user", "k1")]
+        self.assertEqual(skill_usage.summarize(events, {}), [])
+
 
 class ClassifyTest(unittest.TestCase):
     def setUp(self):
@@ -225,14 +240,18 @@ class ClassifyTest(unittest.TestCase):
 
     def test_deleted_worktree_of_this_repo_is_authoring(self):
         self.patch_worktrees()
-        self.assertEqual(skill_usage.classify_cwd("/Users/x/.t3/worktrees/skills/t3-gone")[0], "authoring")
+        self.assertEqual(skill_usage.classify_cwd("/Users/x/.t3/worktrees/skills/t3-gone"), ("authoring", "skills"))
 
     def test_worktree_shaped_path_outside_home_is_interactive(self):
         self.patch_worktrees()
-        self.assertEqual(skill_usage.classify_cwd("/mnt/other/.t3/worktrees/skills/t3-abc")[0], "interactive")
+        self.assertEqual(skill_usage.classify_cwd("/mnt/other/.t3/worktrees/skills/t3-abc"), ("interactive", "skills"))
 
-    def test_installed_skill_folders_are_authoring(self):
-        self.assertEqual(skill_usage.classify_cwd(str(skill_usage.SKILL_DIRS["agents"] / "done"))[0], "authoring")
+    def test_temporary_checkout_of_this_repo_stays_automated(self):
+        with mock.patch.object(skill_usage, "AUTHORING_ROOTS", {pathlib.PurePath("/tmp/skills")}):
+            self.assertEqual(skill_usage.classify_cwd("/tmp/skills/tools"), ("automated", None))
+
+    def test_installed_skill_folder_is_an_authoring_root(self):
+        self.assertIn(skill_usage.SKILL_DIRS["agents"], skill_usage.AUTHORING_ROOTS)
 
     def test_temporary_directories_match_at_path_boundaries(self):
         kinds = {cwd: skill_usage.classify_cwd(cwd)[0] for cwd in ("/tmp", "/tmp/job", "/tmp-project/app")}
