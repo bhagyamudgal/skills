@@ -3,6 +3,7 @@ import pathlib
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 import skill_usage
 
@@ -82,6 +83,22 @@ class CodexRolloutTest(unittest.TestCase):
                 events = self.scan({"type": "response_item", "timestamp": STAMP, "payload": {
                     "type": "function_call", "call_id": "c3", "arguments": json.dumps({"cmd": command})}})
                 self.assertEqual([event["skill"] for event in events], ["done"])
+
+    def test_echoed_read_command_is_not_a_load(self):
+        events = self.scan({"type": "response_item", "timestamp": STAMP, "payload": {
+            "type": "function_call", "call_id": "c5", "arguments": json.dumps({"cmd": "echo 'cat ~/.agents/skills/done/SKILL.md'"})}})
+        self.assertEqual(events, [])
+
+    def test_read_passed_to_bash_lc_counts(self):
+        events = self.scan({"type": "response_item", "timestamp": STAMP, "payload": {
+            "type": "function_call", "call_id": "c6", "arguments": json.dumps({"cmd": 'bash -lc "cat ~/.agents/skills/done/SKILL.md"'})}})
+        self.assertEqual([event["skill"] for event in events], ["done"])
+
+    def test_quoted_command_on_its_own_line_in_a_script_counts(self):
+        script = 'const commands = [\n  "sed -n \'1,200p\' ~/.codex/skills/done/SKILL.md",\n];'
+        events = self.scan({"type": "response_item", "timestamp": STAMP, "payload": {
+            "type": "custom_tool_call", "call_id": "c7", "input": script}})
+        self.assertEqual([event["skill"] for event in events], ["done"])
 
     def test_rg_pattern_search_in_a_skill_file_is_not_a_load(self):
         events = self.scan({"type": "response_item", "timestamp": STAMP, "payload": {
@@ -177,11 +194,20 @@ class SummarizeTest(unittest.TestCase):
 
 
 class ClassifyTest(unittest.TestCase):
+    def setUp(self):
+        skill_usage.classify_cwd.cache_clear()
+        self.addCleanup(skill_usage.classify_cwd.cache_clear)
+
     def test_reqlook_review_worktrees_are_automated(self):
         self.assertEqual(skill_usage.classify_cwd("/Users/x/.reqlook/worktrees/org/repo/pr-12")[0], "automated")
 
     def test_sessions_inside_this_checkout_are_authoring(self):
-        self.assertEqual(skill_usage.classify_cwd(str(skill_usage.REPO_ROOT / "tools" / "eval"))[0], "authoring")
+        with mock.patch.object(skill_usage, "AUTHORING_ROOTS", {pathlib.PurePath("/Users/x/code/skills")}):
+            self.assertEqual(skill_usage.classify_cwd("/Users/x/code/skills/tools/eval")[0], "authoring")
+
+    def test_temporary_directories_match_at_path_boundaries(self):
+        kinds = {cwd: skill_usage.classify_cwd(cwd)[0] for cwd in ("/tmp", "/tmp/job", "/tmp-project/app")}
+        self.assertEqual(kinds, {"/tmp": "automated", "/tmp/job": "automated", "/tmp-project/app": "interactive"})
 
     def test_unknown_cwd_names_no_project(self):
         self.assertEqual(skill_usage.classify_cwd(""), ("interactive", None))

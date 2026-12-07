@@ -30,14 +30,14 @@ DEFAULT_WINDOW_DAYS = 182
 
 SKILL_PATH_RE = re.compile(r"(?:\.codex|\.agents|\.claude|\.config/opencode)/skills/([A-Za-z0-9_.-]+)/SKILL\.md")
 SHELL_SEGMENT_RE = re.compile(r";|&&|\|\||\||\\n|\n")
-SHELL_READ_RE = re.compile(r"(?:^|[\s\"'(])(?:cat|head|tail|less|bat|nl|sed\s+-n|rg\s+(?:-[\w-]+\s+)*\\*[\"']\^\\*[\"'])\s")
+SHELL_READ_RE = re.compile(r"(?:^\s*\\*[\"']|^|[\s(]|(?:-\w*c\s+|[:,\[]\s*)\\*[\"'])(?:cat|head|tail|less|bat|nl|sed\s+-n|rg\s+(?:-[\w-]+\s+)*\\*[\"']\^\\*[\"'])\s")
 COMMAND_NAME_RE = re.compile(r"<command-name>/?([A-Za-z0-9_.:-]+)</command-name>")
 LEADING_COMMAND_RE = re.compile(r"^\s*[/$]([a-z][a-z0-9_-]+)")
 INJECTED_SKILL_RE = re.compile(r"<skill>\s*<name>([A-Za-z0-9_.:-]+)</name>")
 CODEX_CALL_TYPES = ("function_call", "custom_tool_call", "local_shell_call")
 CODEX_CONTEXT_PREFIXES = ("[Historical", "Context handoff", "# AGENTS.md", "<environment_context>")
 AUTOMATED_CWD_MARKERS = ("/.reqlook/worktrees/", "/scratchpad/")
-AUTOMATED_CWD_PREFIXES = ("/private/tmp", "/tmp", "/var/folders")
+AUTOMATED_CWD_ROOTS = tuple(pathlib.PurePath(root) for root in ("/private/tmp", "/tmp", "/var/folders", "/private/var/folders"))
 T3_WORKTREE_RE = re.compile(r"/\.t3/worktrees/([^/]+)")
 
 
@@ -279,9 +279,9 @@ def project_of(cwd):
 def classify_cwd(cwd):
     if not cwd:
         return "interactive", None
-    if any(marker in cwd for marker in AUTOMATED_CWD_MARKERS) or cwd.startswith(AUTOMATED_CWD_PREFIXES):
-        return "automated", None
     path = pathlib.PurePath(cwd)
+    if any(marker in cwd for marker in AUTOMATED_CWD_MARKERS) or any(path.is_relative_to(root) for root in AUTOMATED_CWD_ROOTS):
+        return "automated", None
     project = project_of(cwd)
     if project in AUTHORING_PROJECTS or any(path.is_relative_to(root) for root in AUTHORING_ROOTS):
         return "authoring", project
