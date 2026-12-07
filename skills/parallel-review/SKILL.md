@@ -20,7 +20,7 @@ I run every reviewer at once over the local diff and merge what they find into o
 
 I name the roster first, then launch every member in parallel with the Agent tool.
 
-Every member is an Agent tool `subagent_type`. `/web-interface-guidelines` and `/rams` are skills, not agent types, so member 4 is a `general-purpose` agent prompted to invoke them.
+Every member is an Agent tool `subagent_type`. `/web-interface-guidelines`, `/rams` and `/backend-perf` are skills, not agent types, so members 4 and 5 are `general-purpose` agents prompted to invoke them.
 
 On a host without Claude Code agent types, such as Codex or OpenCode, I dispatch each member as the host's general agent (Codex `spawn_agent`, OpenCode `general`) with that member's lens in the prompt. The CodeRabbit member runs `coderabbit review --agent --uncommitted --include-untracked`, which reviews tracked uncommitted changes plus untracked files, and returns its findings. When Step 1 named specific files or a fix delta, I check what the run would upload. `git status --porcelain` lists files, not hunks, so I read the diff of every changed or untracked file it lists. When every change lies inside the scoped delta, I run as above and keep only its findings on those paths. When the out-of-scope changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload holds a change outside the scoped delta, the member is `unavailable(scope cannot be restricted)` and does not run, so nothing outside the scope leaves the machine. It never passes `--base-commit`, which would widen the review past that scope.
 
@@ -28,8 +28,13 @@ On every host, a member whose run exits non-zero, hits an auth or rate limit, ti
 
 I size the roster to the diff before I name it. `done` runs this skill after every task, so an unsized roster charges a one-line fix what a rewrite costs. I measure the Step 1 scope with `git diff --shortstat HEAD -- <paths>` when files were specified, or bare `git diff --shortstat HEAD` when they were not.
 
-- One file and under 50 changed lines, or the user asked for a quick review, then the roster is `pr-review-toolkit:code-reviewer` alone and the rest of this step does not apply.
-- Anything larger builds the roster from the members below.
+I take the first bullet that matches.
+
+- The user asked for a quick review, then the roster is member 1 alone.
+- One file and under 50 changed lines, then the roster is member 1, plus member 5 when its condition holds.
+- Anything else builds the roster from the members below.
+
+These bullets pick the members. Each member's definition, the shared prompt, and the product-intent instruction below apply at every size.
 
 A re-review after fixing findings covers the fix delta, never the whole diff again, and I size it by that delta.
 
@@ -42,16 +47,17 @@ I add to the roster when the condition holds:
 
 3. Silent Failure Hunter with `subagent_type: "pr-review-toolkit:silent-failure-hunter"`. I add it when the diff touches error handling, try-catch, or fallback logic.
 4. UI Review Agent with `subagent_type: "general-purpose"`. I add it when the diff touches frontend or UI code. I prompt it to invoke `/web-interface-guidelines` and `/rams` against the diff and return their merged findings. When either is not loadable as a skill, it reads `~/.claude/commands/web-interface-guidelines.md` or `~/.claude/commands/rams.md` by path instead. When neither the skill nor that file exists, member 4 is `unavailable(<reason>)`, never skipped silently.
+5. Backend Performance Agent with `subagent_type: "general-purpose"`. I add it when the diff touches a server-side endpoint or service, a database query, a database schema, or a database migration. I prompt it to invoke `/backend-perf`, name the source it loaded, give every check a verdict against the diff, and return each failed check as a finding. When the skill is not loadable, it reads the first of `~/.agents/skills/backend-perf/SKILL.md`, `~/.claude/skills/backend-perf/SKILL.md`, `~/.codex/skills/backend-perf/SKILL.md` or `~/.config/opencode/skills/backend-perf/SKILL.md` that exists. When none exists, member 5 returns `unavailable(<reason>)` without reviewing, never skipped silently.
 
 The shared prompt, plus the per-agent lens, reads "Review these changed files for bugs, logic errors, and adherence to project CLAUDE.md conventions: [files]. The review target is [scope diff command] only, the Step 1 scope or the fix delta. The comparison base, [merge-base SHA], is context for the product-intent check alone: `git show [merge-base SHA]:<file>` is what the base branch has."
 
 Every reviewer also carries the product-intent instruction. When a finding's fix would change observable behavior that already exists on the base branch, meaning at the pinned merge-base rather than in this branch's earlier commits, the reviewer adds a `product-intent` tag to it and reports what it found: whether a test asserts the current behavior, whether a comment or doc explains it, and which commit introduced it per `git blame` or `git log -S`, including "found nothing". Reviewers report tagged findings at their real severity and do not fix them.
 
-I state the roster before dispatching. It is the checklist Step 3 merges against.
+I state the roster before dispatching, and I name every one of the five members I left off with its reason: the condition it failed, the roster size, or the quick-review request. It is the checklist Step 3 merges against.
 
 ### Step 3: Merge
 
-The merge is not done while any reviewer on the roster is outstanding. I account for every member by name as reported, failed and re-dispatched, or `unavailable(<reason>)`, and I emit one roster coverage line that lists each member as reported or unavailable with its reason.
+The merge is not done while any reviewer on the roster is outstanding. I account for all five members by name as reported, failed and re-dispatched, `unavailable(<reason>)`, reused from the prior convergence artifact, or left off with the reason Step 2 named, and I emit one roster coverage line that lists each of the five in its final state.
 
 1. I merge all findings, collapsing duplicates across reviewers. A `product-intent` tag on any source finding survives the collapse, and its evidence carries into the merged finding.
 2. I assign each merged finding a stable ID from its file, enclosing symbol, normalized defect class, and defect-instance fingerprint. I derive the fingerprint from the smallest stable semantic code anchor, such as a callee, accessed field, branch label, or data-flow endpoints, plus the violated invariant. When two defects still share an anchor, I extend it with the nearest distinct semantic parent or operand. I normalize incidental formatting, literals, and reviewer wording, and I exclude raw line numbers. I merge only when all four parts match, and I preserve every source reviewer. The caller owns these IDs and their dispositions. I do not create a shared finding-ID authority.
