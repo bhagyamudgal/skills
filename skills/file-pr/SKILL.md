@@ -191,6 +191,10 @@ Require `headRepository.id` to equal the selected head repository ID, `headRefNa
 
 When only title or body differs while repository, base, head, state, and draft mode still match, preflight an exact edit of that existing PR and read it back. A base mismatch enters `done`'s existing-PR rebind path with that URL and its observed values. Never issue another create. A state or draft mismatch stops for an explicit publication decision. Never silently reopen, close, convert, or create another PR. Record both single-step cards, the landed push, the PR observations, the ordered commit list, and the exact commands as publication evidence for the next `done` run. When authoritative search cannot identify whether a PR was created, mark the create `reconcile-required` and do not retry.
 
-End the final report with the URL, then the leftover line from section 2 as its last line. Return to `done` for CI, review, publication-lane, and final row evaluation. Never merge. Opening the PR is a publication transition, not overall task completion.
+End the final report with the URL, then the leftover line from section 2 as its last line. Never merge. Opening the PR is a publication transition, not overall task completion.
 
-The handoff holds when the preconditions held, base currency and issue link came from real output, the title and body passed the cold read, the remote branch and PR matched the local publication, and the evidence went back to `done` without claiming overall completion.
+## 7. Hand the PR to `watch-pr`
+
+In the same turn as the report, invoke `watch-pr` with the PR URL. It waits for CI and outside review, and resumes `done`'s post-publication run on this card once the PR is clean. A host instruction to watch the PR does not replace this step. `watch-pr` makes the host's watch call itself, so never call the host's watch tool and end the turn. Skip the handoff only when this run is a delegated child, because its parent owns the watch, or when the user asked not to watch the PR. Then return to `done` and name the reason.
+
+The handoff holds when the preconditions held, base currency and issue link came from real output, the title and body passed the cold read, the remote branch and PR matched the local publication, and the PR went to `watch-pr`, or the evidence to `done` with the named skip reason, without claiming overall completion.
