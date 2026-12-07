@@ -16,6 +16,13 @@ prefer_tool_dirs() {
       *) PATH="$bin_dir:$PATH" ;;
     esac
   done
+  for bin_dir in "$HOME/.local/share/fnm/aliases/default/bin" "$HOME/.bun/bin"; do
+    [ -d "$bin_dir" ] || continue
+    case ":$PATH:" in
+      *":$bin_dir:"*) ;;
+      *) PATH="$PATH:$bin_dir" ;;
+    esac
+  done
   export PATH
 }
 
