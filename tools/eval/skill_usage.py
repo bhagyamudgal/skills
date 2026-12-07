@@ -39,6 +39,7 @@ CODEX_CONTEXT_PREFIXES = ("[Historical", "Context handoff", "# AGENTS.md", "<env
 AUTOMATED_CWD_MARKERS = ("/.reqlook/worktrees/", "/scratchpad/")
 AUTOMATED_CWD_ROOTS = tuple(pathlib.PurePath(root) for root in ("/private/tmp", "/tmp", "/var/folders", "/private/var/folders"))
 T3_WORKTREE_RE = re.compile(r"/\.t3/worktrees/([^/]+)")
+T3_WORKTREES_DIR = HOME / ".t3" / "worktrees"
 
 
 def main_checkout(root):
@@ -285,7 +286,7 @@ def classify_cwd(cwd):
     if any(marker in cwd for marker in AUTOMATED_CWD_MARKERS) or any(path.is_relative_to(root) for root in AUTOMATED_CWD_ROOTS):
         return "automated", None
     project = project_of(cwd)
-    is_worktree_of_this_repo = bool(T3_WORKTREE_RE.search(cwd)) and project in AUTHORING_PROJECTS
+    is_worktree_of_this_repo = any(path.is_relative_to(T3_WORKTREES_DIR / name) for name in AUTHORING_PROJECTS)
     if is_worktree_of_this_repo or any(path.is_relative_to(root) for root in AUTHORING_ROOTS):
         return "authoring", project
     return "interactive", project

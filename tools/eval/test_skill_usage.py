@@ -219,9 +219,17 @@ class ClassifyTest(unittest.TestCase):
         with mock.patch.object(skill_usage, "AUTHORING_PROJECTS", {"skills"}):
             self.assertEqual(skill_usage.classify_cwd("/home/u/other/skills")[0], "interactive")
 
+    def patch_worktrees(self):
+        self.enterContext(mock.patch.object(skill_usage, "AUTHORING_PROJECTS", {"skills"}))
+        self.enterContext(mock.patch.object(skill_usage, "T3_WORKTREES_DIR", pathlib.PurePath("/Users/x/.t3/worktrees")))
+
     def test_deleted_worktree_of_this_repo_is_authoring(self):
-        with mock.patch.object(skill_usage, "AUTHORING_PROJECTS", {"skills"}):
-            self.assertEqual(skill_usage.classify_cwd("/Users/x/.t3/worktrees/skills/t3-gone")[0], "authoring")
+        self.patch_worktrees()
+        self.assertEqual(skill_usage.classify_cwd("/Users/x/.t3/worktrees/skills/t3-gone")[0], "authoring")
+
+    def test_worktree_shaped_path_outside_home_is_interactive(self):
+        self.patch_worktrees()
+        self.assertEqual(skill_usage.classify_cwd("/mnt/other/.t3/worktrees/skills/t3-abc")[0], "interactive")
 
     def test_installed_skill_folders_are_authoring(self):
         self.assertEqual(skill_usage.classify_cwd(str(skill_usage.SKILL_DIRS["agents"] / "done"))[0], "authoring")
