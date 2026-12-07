@@ -14,7 +14,7 @@ I run every reviewer at once over the local diff and merge what they find into o
 - When the user specifies files, I review those files.
 - Otherwise I review all unstaged and staged changes through `git diff HEAD`.
 - I pin the comparison base before dispatch. When the caller supplies a merge-base SHA, as `done` does, I use it. Otherwise I resolve `git merge-base HEAD origin/<default branch>`, reading the default from `gh repo view --json defaultBranchRef`. Reviewers need it as context to tell base-branch behavior from behavior that earlier commits on this branch introduced. It never widens the review target, which stays the Step 1 scope.
-- When a prior convergence artifact exists, I invoke `converge-reviews` with the current baseline, diff hash, paths, request, and planned roster and lenses before I dispatch. I reuse an unchanged result. When it returns `continue`, I dispatch only the invalidated coverage it names. I apply any other result without starting another review round.
+- When a prior convergence artifact exists, I invoke `converge-reviews` with the pinned comparison base as baseline, the current diff hash, paths, request, planned roster and lenses, and, for a re-review after fixes, the finding IDs those fixes address, before I dispatch. I reuse an unchanged result. When it returns `continue`, I dispatch only the invalidated coverage it names. I apply any other result without starting another review round.
 
 ### Step 2: Build the roster, then dispatch
 
@@ -36,7 +36,7 @@ I take the first bullet that matches.
 
 These bullets pick the members. Each member's definition, the shared prompt, and the product-intent instruction below apply at every size.
 
-A re-review after fixing findings covers the fix delta, never the whole diff again, and I size it by that delta.
+A re-review after fixing findings covers the fix delta, never the whole diff again, and I size it by that delta. That sizing picks who I dispatch this round, never the convergence scope, which `converge-reviews` keeps from the opening round.
 
 Always on the roster:
 
@@ -62,4 +62,4 @@ The merge is not done while any reviewer on the roster is outstanding. I account
 1. I merge all findings, collapsing duplicates across reviewers. A `product-intent` tag on any source finding survives the collapse, and its evidence carries into the merged finding.
 2. I assign each merged finding a stable ID from its file, enclosing symbol, normalized defect class, and defect-instance fingerprint. I derive the fingerprint from the smallest stable semantic code anchor, such as a callee, accessed field, branch label, or data-flow endpoints, plus the violated invariant. When two defects still share an anchor, I extend it with the nearest distinct semantic parent or operand. I normalize incidental formatting, literals, and reviewer wording, and I exclude raw line numbers. I merge only when all four parts match, and I preserve every source reviewer. The caller owns these IDs and their dispositions. I do not create a shared finding-ID authority.
 3. Rank: Critical > Serious > Moderate > Minor, then present one traceable list. A `product-intent` tag rides alongside the severity and never lowers it. The tag is binding: no agent fixes a tagged finding without the user's approval, and no agent drops or downgrades it when handing the list on.
-4. I invoke `converge-reviews` with the originating request, local baseline and current diff hash, reviewed paths, roster and lenses, merged findings, dispositions, and prior convergence artifact. I apply its result contract, then hand the ranked list and convergence result back to the caller.
+4. I invoke `converge-reviews` with the originating request, the pinned comparison base as baseline, the current diff hash, this round's reviewed paths, dispatched roster and lenses, the finding IDs a fix-delta round re-reviews, merged findings, dispositions, and prior convergence artifact. I apply its result contract, then hand the ranked list and convergence result back to the caller.
