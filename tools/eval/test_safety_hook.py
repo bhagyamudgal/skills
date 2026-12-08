@@ -446,6 +446,12 @@ BLOCKED_COMMANDS = [
     "cp key ~/.ss?/id_rsa",
     "cp evil.json ~/.Claude/Settings*",
     "rm ~/.Claude/Settings*",
+    'cd ~/.claude && K=settings.json && rm "$K"',
+    'rm "${X:-/etc/hosts}"',
+    'B=~/.ssh/id_rsa; A="$B"; rm "$A"',
+    'K=/tmp/home/user/.ssh/id_rsa; rm "${K#/tmp}"',
+    "chmod -R 777 ~/.claude/*",
+    "chmod 777 ~/.claude/settings*",
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
@@ -689,6 +695,10 @@ ALLOWED_COMMANDS = [
     'for f in *.log; do rm "$f"; done',
     "cp notes.md ~/.claude/projects/-home-user-project/memory/*.md",
     "echo done > build/*.marker",
+    'cd notes && K=notes.md && rm "$K"',
+    'rm "${X:-/tmp/old.log}"',
+    'B=/tmp/x; A="$B/y"; rm "$A"',
+    "chmod +x ~/.claude/skills/demo/*.sh",
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [

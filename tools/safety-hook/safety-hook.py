@@ -14,6 +14,7 @@ FUNCTION_BODY_WINDOW = 256
 MAX_WRAPPERS = 32
 MAX_DIRECTORY_CANDIDATES = 8
 MAX_BOUND_WORDS = 64
+MAX_BINDING_DEPTH = 4
 MAX_SEGMENT_ANALYSES = 40_000
 MAX_PARSED_CHARACTERS = 4 * MAX_COMMAND_LENGTH
 EXTRA_PROTECTED_VARIABLE = "SAFETY_HOOK_PROTECTED_DIRS"
@@ -73,6 +74,7 @@ SUDO_FLAG = re.compile(r"^-[nS]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 CHMOD_MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*)$")
 VARIABLE_REFERENCE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+PARAMETER_FALLBACK = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]([^}]*)\}")
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
 SQL_DESTRUCTIVE_STATEMENT = re.compile(
     r"(?:^|\b(?:begin|then|else|loop|do)\s+|\bexecute\s+(?:E?'\s*|\$\w*\$\s*)?)(?:drop\s+(?:database|schema|table|owned)\b|truncate\b)",
@@ -579,6 +581,14 @@ def can_glob_select(pattern, relative):
     return all(map(matches_wildcard, relative.split("/"), pattern.split("/")))
 
 
+def glob_target_protected_path(path, call):
+    glob_index = first_glob_index(path)
+    if glob_index < 0:
+        return None
+    anchor = os.path.dirname(path[:glob_index]) or "/"
+    return glob_selected_protected_path(anchor, path[len(anchor):].lstrip("/"), call)
+
+
 def glob_selected_protected_path(anchor, pattern, call):
     for directory in protected_descendants(anchor, call):
         relative = os.path.relpath(directory.casefold(), anchor.casefold())
@@ -651,11 +661,19 @@ def touches_protected_entry(path, call):
     return is_protected_prefix or is_inside_protected_entry(path, call)
 
 
+def working_dir_name_problem(literal, call):
+    if not literal or call.cwd is None:
+        return None
+    glob_index = first_glob_index(literal)
+    path = os.path.join(call.cwd, literal[:glob_index] if glob_index >= 0 else literal)
+    return f"can reach a protected path at {path}" if touches_protected_entry(path, call) else None
+
+
 def leading_literal_problem(literal, call):
     if "{" in literal:
         return "uses brace expansion"
     if "/" not in literal:
-        return None
+        return working_dir_name_problem(literal, call)
     path = resolve_path(literal.rstrip("/") or "/", call.cwd)
     if path is None:
         return "starts in a directory the hook cannot resolve"
@@ -683,6 +701,10 @@ def embedded_literal_paths(expanded):
 def runtime_word_problem(word, call):
     if ".." in word.split("/"):
         return "climbs out of its directory with .."
+    for fallback in PARAMETER_FALLBACK.findall(word):
+        problem = runtime_word_problem(fallback, call) if fallback else None
+        if problem:
+            return problem
     expanded = expand_known_variables(word, call.cwd).replace("~/", f"{HOME}/")
     problem = leading_literal_problem(expanded[:first_runtime_index(expanded)], call)
     if problem:
@@ -700,16 +722,31 @@ def bound_values(name, command_text):
     return [re.sub(r"[\"']", "", value) for value in values]
 
 
+def trimmed_tails(values):
+    return [value[index:] for value in values for index, char in enumerate(value) if char == "/" and index > 0]
+
+
+def substitute_name(words, name, values):
+    reference = re.compile(rf"\$\{{{name}(?:[:?#%/^,][^}}]*)?\}}|\${name}(?![A-Za-z0-9_])")
+    transform = re.compile(rf"\$\{{{name}(?:[#%/^,]|:[0-9 ])")
+    substituted = [reference.sub(lambda _match: value, word) for word in words for value in values]
+    is_transformed = any(transform.search(word) for word in words)
+    return substituted + (trimmed_tails(values) if is_transformed else [])
+
+
 def substitute_bindings(raw, command_text):
-    words = [raw]
-    for name in sorted(set(VARIABLE_REFERENCE.findall(raw))):
-        values = bound_values(name, command_text)
-        if not values:
-            continue
-        reference = re.compile(rf"\$\{{{name}(?:[:?#%/^,][^}}]*)?\}}|\${name}(?![A-Za-z0-9_])")
-        words = [reference.sub(lambda _match: value, word) for word in words for value in values]
-        if len(words) > MAX_BOUND_WORDS:
-            raise Blocked(f"rm target {raw} has too many possible values to check")
+    words, seen = [raw], set()
+    for _depth in range(MAX_BINDING_DEPTH):
+        names = {name for word in words for name in VARIABLE_REFERENCE.findall(word)} - seen
+        if not names:
+            break
+        seen |= names
+        for name in sorted(names):
+            values = bound_values(name, command_text)
+            if values:
+                words = substitute_name(words, name, values)
+            if len(words) > MAX_BOUND_WORDS:
+                raise Blocked(f"rm target {raw} has too many possible values to check")
     return words
 
 
@@ -771,12 +808,7 @@ def check_write_target(raw, call):
     container = path[:-2] if path.endswith("/*") else path
     if container != HOME and protected_descendants(container, call):
         raise Blocked(f"writes into {container}, which holds a protected path")
-    glob_index = first_glob_index(container)
-    if glob_index < 0:
-        return
-    anchor = os.path.dirname(container[:glob_index]) or "/"
-    pattern = container[len(anchor):].lstrip("/")
-    directory = glob_selected_protected_path(anchor, pattern, call)
+    directory = glob_target_protected_path(container, call)
     if directory:
         raise Blocked(f"write target {raw} can select the protected path {directory}")
 
@@ -1068,6 +1100,9 @@ def check_permissions(program, arguments, call):
             raise Blocked(f"{program} on {path}, a system, home or credential path")
         if path and is_recursive and protected_descendants(path, call):
             raise Blocked(f"recursive {program} on {path} changes a protected path inside it")
+        selected = glob_target_protected_path(path, call) if path else None
+        if selected:
+            raise Blocked(f"{program} on {target} can select the protected path {selected}")
 
 
 def check_kill(program, arguments, call):
