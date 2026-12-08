@@ -536,7 +536,7 @@ def is_protected(path, call):
         return False
     if is_usable_working_dir(call.working_dir) and is_within(path, call.working_dir):
         return False
-    return any(is_within(path, root) for root in SYSTEM_ROOTS)
+    return any(is_within_ignoring_case(path, root) for root in SYSTEM_ROOTS)
 
 
 def is_contained(path, call):
@@ -722,32 +722,32 @@ def bound_values(name, command_text):
     return [re.sub(r"[\"']", "", value) for value in values]
 
 
-def trimmed_tails(values):
-    return [value[index:] for value in values for index, char in enumerate(value) if char == "/" and index > 0]
+def has_literal_text(value):
+    return bool(re.sub(r"\$\{[^}]*\}|\$\w+|\$|`", "", value).strip())
 
 
-def substitute_name(words, name, values):
+def substitute_name(raw, words, name, values):
     reference = re.compile(rf"\$\{{{name}(?:[:?#%/^,][^}}]*)?\}}|\${name}(?![A-Za-z0-9_])")
     transform = re.compile(rf"\$\{{{name}(?:[#%/^,]|:[0-9 ])")
-    substituted = [reference.sub(lambda _match: value, word) for word in words for value in values]
-    is_transformed = any(transform.search(word) for word in words)
-    return substituted + (trimmed_tails(values) if is_transformed else [])
+    if any(transform.search(word) for word in words) and any(map(has_literal_text, values)):
+        raise Blocked(f"rm target {raw} trims a value the hook cannot follow")
+    return [reference.sub(lambda _match: value, word) for word in words for value in values]
 
 
 def substitute_bindings(raw, command_text):
     words, seen = [raw], set()
-    for _depth in range(MAX_BINDING_DEPTH):
+    for _depth in range(MAX_BINDING_DEPTH + 1):
         names = {name for word in words for name in VARIABLE_REFERENCE.findall(word)} - seen
-        if not names:
-            break
+        bound = {name: bound_values(name, command_text) for name in sorted(names)}
+        bound = {name: values for name, values in bound.items() if values}
+        if not bound:
+            return words
         seen |= names
-        for name in sorted(names):
-            values = bound_values(name, command_text)
-            if values:
-                words = substitute_name(words, name, values)
+        for name, values in bound.items():
+            words = substitute_name(raw, words, name, values)
             if len(words) > MAX_BOUND_WORDS:
                 raise Blocked(f"rm target {raw} has too many possible values to check")
-    return words
+    raise Blocked(f"rm target {raw} chains more bindings than the hook follows")
 
 
 def check_runtime_file_deletion(raw, call):
@@ -796,6 +796,10 @@ def judge_deletion(raw, is_recursive, call):
 
 def check_write_target(raw, call):
     path = resolve_path(raw, call.cwd)
+    if path is None and is_runtime_value(raw):
+        for word in substitute_bindings(raw, call.command_text):
+            if not is_runtime_value(word):
+                check_write_target(word, call)
     if path is None and call.cwd is None and is_sensitive_relative(raw):
         raise Blocked(f"cannot tell which directory the relative write to {raw} lands in")
     if path is None or path in DEVICE_SINKS or path.startswith("/dev/fd/"):

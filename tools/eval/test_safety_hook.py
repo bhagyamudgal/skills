@@ -452,6 +452,12 @@ BLOCKED_COMMANDS = [
     'K=/tmp/home/user/.ssh/id_rsa; rm "${K#/tmp}"',
     "chmod -R 777 ~/.claude/*",
     "chmod 777 ~/.claude/settings*",
+    'K=~/.claude/settings.json; echo x > "$K"',
+    'K=~/.ssh/authorized_keys; cp key "$K"',
+    'K=~/.ssh/authorized_keys; echo key | tee -a "$K"',
+    "rm /ETC/hosts",
+    'K=xsettings.json; cd ~/.claude && rm "${K#x}"',
+    'E=~/.ssh/id_rsa; D="$E"; C="$D"; B="$C"; A="$B"; Z="$A"; rm "$Z"',
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
@@ -699,6 +705,8 @@ ALLOWED_COMMANDS = [
     'rm "${X:-/tmp/old.log}"',
     'B=/tmp/x; A="$B/y"; rm "$A"',
     "chmod +x ~/.claude/skills/demo/*.sh",
+    'LOG=/tmp/run.log; echo x > "$LOG"',
+    'echo x > "$LOG_FILE"',
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [
