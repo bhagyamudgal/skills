@@ -458,6 +458,9 @@ BLOCKED_COMMANDS = [
     "rm /ETC/hosts",
     'K=xsettings.json; cd ~/.claude && rm "${K#x}"',
     'E=~/.ssh/id_rsa; D="$E"; C="$D"; B="$C"; A="$B"; Z="$A"; rm "$Z"',
+    'A=/tmp/home/user/.ssh/x; K="$A"; rm "${K#/tmp}"',
+    "echo x > ~/.claude/settings$EXT",
+    'echo key >> ~/.ssh/authorized$SUFFIX',
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
@@ -707,6 +710,9 @@ ALLOWED_COMMANDS = [
     "chmod +x ~/.claude/skills/demo/*.sh",
     'LOG=/tmp/run.log; echo x > "$LOG"',
     'echo x > "$LOG_FILE"',
+    'echo x > "$TMPDIR/out.log"',
+    'echo x > ~/.claude/projects/p/memory/$NAME.md',
+    'SRC=$(git ls-files | head -1); cp "$SRC" "${SRC%.ts}.copy.ts"',
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [

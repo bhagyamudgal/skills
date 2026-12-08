@@ -729,7 +729,8 @@ def has_literal_text(value):
 def substitute_name(raw, words, name, values):
     reference = re.compile(rf"\$\{{{name}(?:[:?#%/^,][^}}]*)?\}}|\${name}(?![A-Za-z0-9_])")
     transform = re.compile(rf"\$\{{{name}(?:[#%/^,]|:[0-9 ])")
-    if any(transform.search(word) for word in words) and any(map(has_literal_text, values)):
+    is_followable = not any(has_literal_text(value) or VARIABLE_REFERENCE.search(value) for value in values)
+    if any(transform.search(word) for word in words) and not is_followable:
         raise Blocked(f"rm target {raw} trims a value the hook cannot follow")
     return [reference.sub(lambda _match: value, word) for word in words for value in values]
 
@@ -794,9 +795,20 @@ def judge_deletion(raw, is_recursive, call):
         raise Blocked(f"recursive rm of {path} is outside the working directory and temp dirs")
 
 
+def check_runtime_write_prefix(raw, call):
+    expanded = expand_known_variables(raw, call.cwd).replace("~/", f"{HOME}/")
+    literal = expanded[:first_runtime_index(expanded)]
+    glob_index = first_glob_index(literal)
+    literal = literal[:glob_index] if glob_index >= 0 else literal
+    path = resolve_path(literal, call.cwd) if literal else None
+    if path and touches_protected_entry(path, call):
+        raise Blocked(f"write target {raw} can reach the protected path {path}")
+
+
 def check_write_target(raw, call):
     path = resolve_path(raw, call.cwd)
     if path is None and is_runtime_value(raw):
+        check_runtime_write_prefix(raw, call)
         for word in substitute_bindings(raw, call.command_text):
             if not is_runtime_value(word):
                 check_write_target(word, call)
