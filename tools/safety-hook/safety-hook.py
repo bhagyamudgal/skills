@@ -13,6 +13,7 @@ MAX_PATH_LENGTH = 4096
 FUNCTION_BODY_WINDOW = 256
 MAX_WRAPPERS = 32
 MAX_DIRECTORY_CANDIDATES = 8
+MAX_BOUND_WORDS = 64
 MAX_SEGMENT_ANALYSES = 40_000
 MAX_PARSED_CHARACTERS = 4 * MAX_COMMAND_LENGTH
 EXTRA_PROTECTED_VARIABLE = "SAFETY_HOOK_PROTECTED_DIRS"
@@ -24,7 +25,11 @@ SYSTEM_ROOTS = (
     "/Users", "/System", "/Library", "/Applications", "/private", "/Volumes", "/cores", "/Network",
 )
 SCRATCH_ROOTS = ("/tmp", "/var/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
-DEFAULT_PROTECTED_HOME_DIRS = (".ssh", ".gnupg", ".aws", ".kube", ".docker", ".claude", ".config/gh")
+DEFAULT_PROTECTED_HOME_PATHS = (
+    ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".config/gh", ".claude/settings.json",
+    ".claude/settings.local.json", ".claude/hooks", ".claude/plugins", ".claude/.credentials.json",
+    ".claude/safety-hook.py",
+)
 DEVICE_SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero")
 SHELL_RC_FILES = {
     ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin",
@@ -67,6 +72,7 @@ APT_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?(=[A-Za-z0-9.+:~-]
 SUDO_FLAG = re.compile(r"^-[nS]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 CHMOD_MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*)$")
+VARIABLE_REFERENCE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
 SQL_DESTRUCTIVE_STATEMENT = re.compile(
     r"(?:^|\b(?:begin|then|else|loop|do)\s+|\bexecute\s+(?:E?'\s*|\$\w*\$\s*)?)(?:drop\s+(?:database|schema|table|owned)\b|truncate\b)",
@@ -192,9 +198,10 @@ class Segment:
 class Call:
     def __init__(
         self, cwd, protected_dirs, working_dir, nesting, segment, from_stdin=False, placeholders=None,
-        is_cdpath_set=False, budget=None,
+        is_cdpath_set=False, budget=None, command_text="",
     ):
         self.cwd = cwd
+        self.command_text = command_text
         self.budget = budget
         self.is_cdpath_set = is_cdpath_set
         self.protected_dirs = protected_dirs
@@ -514,10 +521,14 @@ def is_usable_working_dir(working_dir):
     return bool(working_dir) and working_dir not in ("/", HOME) and working_dir not in SYSTEM_ROOTS
 
 
+def is_within_ignoring_case(path, root):
+    return is_within(path.casefold(), root.casefold())
+
+
 def is_protected(path, call):
     if path in ("/", HOME) or path in SCRATCH_ROOTS:
         return True
-    if any(is_within(path, directory) for directory in call.protected_dirs):
+    if is_inside_protected_entry(path, call):
         return True
     if is_within(path, HOME) or is_scratch(path):
         return False
@@ -535,7 +546,10 @@ def is_strictly_contained(path, call):
 
 
 def protected_descendants(path, call):
-    return [directory for directory in call.protected_dirs if directory != path and is_within(directory, path)]
+    return [
+        directory for directory in call.protected_dirs
+        if directory.casefold() != path.casefold() and is_within_ignoring_case(directory, path)
+    ]
 
 
 def matches_wildcard(name, pattern):
@@ -565,7 +579,7 @@ def can_glob_select(pattern, relative):
     return all(map(matches_wildcard, relative.split("/"), pattern.split("/")))
 
 
-def resolve_path(raw, cwd):
+def expand_known_variables(raw, cwd):
     expanded = raw
     for variable in ("${HOME}", "$HOME"):
         expanded = expanded.replace(variable, HOME)
@@ -573,9 +587,14 @@ def resolve_path(raw, cwd):
         for variable in ("${PWD}", "$PWD"):
             expanded = expanded.replace(variable, cwd)
     if expanded == "~" or expanded.startswith("~/"):
-        expanded = HOME + expanded[1:]
-    elif expanded.startswith("~"):
-        expanded = os.path.expanduser(expanded)
+        return HOME + expanded[1:]
+    if expanded.startswith("~"):
+        return os.path.expanduser(expanded)
+    return expanded
+
+
+def resolve_path(raw, cwd):
+    expanded = expand_known_variables(raw, cwd)
     if "$" in expanded or "`" in expanded or expanded.startswith("~") or BRACE_EXPANSION.search(expanded):
         return None
     if not os.path.isabs(expanded):
@@ -603,6 +622,96 @@ def first_glob_index(path):
     return min(indexes) if indexes else -1
 
 
+def first_runtime_index(text):
+    indexes = [index for index in (text.find("$"), text.find("`")) if index >= 0]
+    return min(indexes) if indexes else len(text)
+
+
+def is_runtime_value(raw):
+    return first_runtime_index(raw) < len(raw)
+
+
+def is_inside_protected_entry(path, call):
+    return any(is_within_ignoring_case(path, directory) for directory in call.protected_dirs)
+
+
+def touches_protected_entry(path, call):
+    folded = path.casefold()
+    is_protected_prefix = len(path) > 1 and any(
+        directory.casefold().startswith(folded) for directory in call.protected_dirs
+    )
+    return is_protected_prefix or is_inside_protected_entry(path, call)
+
+
+def leading_literal_problem(literal, call):
+    if "{" in literal:
+        return "uses brace expansion"
+    if "/" not in literal:
+        return None
+    path = resolve_path(literal.rstrip("/") or "/", call.cwd)
+    if path is None:
+        return "starts in a directory the hook cannot resolve"
+    directory = path if literal.endswith("/") else os.path.dirname(path)
+    glob_index = first_glob_index(path)
+    if glob_index >= 0:
+        directory = os.path.dirname(path[:glob_index]) or "/"
+    elif touches_protected_entry(path, call):
+        return f"can reach a protected path at {path}"
+    if directory in SCRATCH_ROOTS or is_scratch(directory):
+        return None
+    if is_protected(directory, call) or protected_descendants(directory, call):
+        return f"can reach a protected path under {directory}"
+    return None
+
+
+def embedded_literal_paths(expanded):
+    for index in range(first_runtime_index(expanded), len(expanded)):
+        if expanded[index] == "/":
+            literal = expanded[index:index + first_runtime_index(expanded[index:])].rstrip("}")
+            glob_index = first_glob_index(literal)
+            yield os.path.normpath(literal[:glob_index] if glob_index >= 0 else literal)
+
+
+def runtime_word_problem(word, call):
+    if ".." in word.split("/"):
+        return "climbs out of its directory with .."
+    expanded = expand_known_variables(word, call.cwd).replace("~/", f"{HOME}/")
+    problem = leading_literal_problem(expanded[:first_runtime_index(expanded)], call)
+    if problem:
+        return problem
+    for literal in embedded_literal_paths(expanded):
+        if touches_protected_entry(literal, call):
+            return f"can expand to the protected path {literal}"
+    return None
+
+
+def bound_values(name, command_text):
+    assignments = re.findall(rf"(?:^|[\s;&|('\"]){name}=(\"[^\"]*\"|'[^']*'|[^\s;&|()]*)", command_text)
+    loops = re.findall(rf"\bfor\s+{name}\s+in\s+([^;\n]*)", command_text)
+    values = assignments + [word for loop in loops for word in loop.split()]
+    return [re.sub(r"[\"']", "", value) for value in values]
+
+
+def substitute_bindings(raw, command_text):
+    words = [raw]
+    for name in sorted(set(VARIABLE_REFERENCE.findall(raw))):
+        values = bound_values(name, command_text)
+        if not values:
+            continue
+        reference = re.compile(rf"\$\{{{name}(?:[:?#%/^,][^}}]*)?\}}|\${name}(?![A-Za-z0-9_])")
+        words = [reference.sub(lambda _match: value, word) for word in words for value in values]
+        if len(words) > MAX_BOUND_WORDS:
+            raise Blocked(f"rm target {raw} has too many possible values to check")
+    return words
+
+
+def check_runtime_file_deletion(raw, call):
+    for word in [raw] + substitute_bindings(raw, call.command_text):
+        problem = runtime_word_problem(word, call)
+        if problem:
+            raise Blocked(f"rm target {raw} {problem}")
+
+
 def judge_deletion(raw, is_recursive, call):
     if "{}" in raw and call.placeholders:
         for start in call.placeholders:
@@ -612,6 +721,9 @@ def judge_deletion(raw, is_recursive, call):
         raise Blocked("recursive rm on paths read from stdin cannot be checked")
     path = resolve_path(raw, call.cwd)
     if path is None and not is_recursive and call.cwd is None and is_plain_relative(raw):
+        return
+    if path is None and not is_recursive and is_runtime_value(raw):
+        check_runtime_file_deletion(raw, call)
         return
     if path is None:
         raise Blocked(f"cannot resolve the rm target {raw}")
@@ -648,6 +760,9 @@ def check_write_target(raw, call):
         raise Blocked(f"writes to the shell config file {path}")
     if is_protected(path, call):
         raise Blocked(f"writes to {path}, a system, home or credential path")
+    container = path[:-2] if path.endswith("/*") else path
+    if container != HOME and protected_descendants(container, call):
+        raise Blocked(f"writes into {container}, which holds a protected path")
 
 
 def positionals(arguments):
@@ -926,6 +1041,7 @@ def check_package_manager(arguments, call):
 def check_permissions(program, arguments, call):
     targets = positionals(arguments)
     is_reference = any(argument.startswith("--reference") for argument in arguments)
+    is_recursive = has_short_flag(arguments, "R", ("--recursive",))
     if program == "chmod":
         targets = [target for target in targets if not CHMOD_MODE.match(target)]
     elif not is_reference:
@@ -934,6 +1050,8 @@ def check_permissions(program, arguments, call):
         path = resolve_path(target, call.cwd)
         if path and is_protected(path, call):
             raise Blocked(f"{program} on {path}, a system, home or credential path")
+        if path and is_recursive and protected_descendants(path, call):
+            raise Blocked(f"recursive {program} on {path} changes a protected path inside it")
 
 
 def check_kill(program, arguments, call):
@@ -1647,7 +1765,7 @@ def analyze_text(text, call):
 
 
 def load_protected_dirs():
-    entries = list(DEFAULT_PROTECTED_HOME_DIRS) + os.environ.get(EXTRA_PROTECTED_VARIABLE, "").split(":")
+    entries = list(DEFAULT_PROTECTED_HOME_PATHS) + os.environ.get(EXTRA_PROTECTED_VARIABLE, "").split(":")
     directories = []
     for entry in filter(None, (entry.strip() for entry in entries)):
         expanded = HOME + entry[1:] if entry == "~" or entry.startswith("~/") else entry
@@ -1672,7 +1790,7 @@ def evaluate(raw):
     is_cdpath_set = bool(os.environ.get("CDPATH")) or "CDPATH" in tool_input["command"]
     call = Call(
         working_dir, load_protected_dirs(), working_dir, 0, None, is_cdpath_set=is_cdpath_set,
-        budget=[MAX_SEGMENT_ANALYSES, MAX_PARSED_CHARACTERS],
+        budget=[MAX_SEGMENT_ANALYSES, MAX_PARSED_CHARACTERS], command_text=tool_input["command"],
     )
     try:
         analyze_text(tool_input["command"], call)
