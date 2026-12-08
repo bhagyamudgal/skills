@@ -441,6 +441,9 @@ BLOCKED_COMMANDS = [
     'K=~/.ssh/id_rsa; rm "${K:-}"',
     'K=~/.ssh/id_rsa; rm "${K:?}"',
     'K=~/.claude/settings.json.bak; rm "${K%.bak}"',
+    "cp evil.json ~/.claude/settings*",
+    "cp evil.json ~/.claude/setting?.json",
+    "cp key ~/.ss?/id_rsa",
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
@@ -682,6 +685,8 @@ ALLOWED_COMMANDS = [
     'rm -f "/tmp/$name"',
     'D=~/scratch; rm -f "$D/out.txt"',
     'for f in *.log; do rm "$f"; done',
+    "cp notes.md ~/.claude/projects/-home-user-project/memory/*.md",
+    "echo done > build/*.marker",
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [

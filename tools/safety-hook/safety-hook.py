@@ -763,6 +763,14 @@ def check_write_target(raw, call):
     container = path[:-2] if path.endswith("/*") else path
     if container != HOME and protected_descendants(container, call):
         raise Blocked(f"writes into {container}, which holds a protected path")
+    glob_index = first_glob_index(container)
+    if glob_index < 0:
+        return
+    anchor = os.path.dirname(container[:glob_index]) or "/"
+    pattern = container[len(anchor):].lstrip("/")
+    for directory in protected_descendants(anchor, call):
+        if can_glob_select(pattern, os.path.relpath(directory, anchor)):
+            raise Blocked(f"write target {raw} can select the protected path {directory}")
 
 
 def positionals(arguments):
