@@ -579,6 +579,14 @@ def can_glob_select(pattern, relative):
     return all(map(matches_wildcard, relative.split("/"), pattern.split("/")))
 
 
+def glob_selected_protected_path(anchor, pattern, call):
+    for directory in protected_descendants(anchor, call):
+        relative = os.path.relpath(directory.casefold(), anchor.casefold())
+        if can_glob_select(pattern.casefold(), relative):
+            return directory
+    return None
+
+
 def expand_known_variables(raw, cwd):
     expanded = raw
     for variable in ("${HOME}", "$HOME"):
@@ -737,9 +745,9 @@ def judge_deletion(raw, is_recursive, call):
         pattern = path[len(anchor):].lstrip("/")
         if is_recursive and anchor == call.working_dir and not pattern.strip("*?."):
             raise Blocked(f"recursive rm of {raw} wipes the working directory")
-        for directory in protected_descendants(anchor, call):
-            if can_glob_select(pattern, os.path.relpath(directory, anchor)):
-                raise Blocked(f"rm glob {raw} can select the protected directory {directory}")
+        directory = glob_selected_protected_path(anchor, pattern, call)
+        if directory:
+            raise Blocked(f"rm glob {raw} can select the protected directory {directory}")
         return
     if is_protected(path, call):
         raise Blocked(f"rm target {path} is a system, home or credential path")
@@ -768,9 +776,9 @@ def check_write_target(raw, call):
         return
     anchor = os.path.dirname(container[:glob_index]) or "/"
     pattern = container[len(anchor):].lstrip("/")
-    for directory in protected_descendants(anchor, call):
-        if can_glob_select(pattern, os.path.relpath(directory, anchor)):
-            raise Blocked(f"write target {raw} can select the protected path {directory}")
+    directory = glob_selected_protected_path(anchor, pattern, call)
+    if directory:
+        raise Blocked(f"write target {raw} can select the protected path {directory}")
 
 
 def positionals(arguments):

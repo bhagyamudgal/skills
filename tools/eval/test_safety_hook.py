@@ -444,6 +444,8 @@ BLOCKED_COMMANDS = [
     "cp evil.json ~/.claude/settings*",
     "cp evil.json ~/.claude/setting?.json",
     "cp key ~/.ss?/id_rsa",
+    "cp evil.json ~/.Claude/Settings*",
+    "rm ~/.Claude/Settings*",
 ]
 
 BLOCKED_WITH_PROTECTED_DIRS = [
