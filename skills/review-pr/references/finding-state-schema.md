@@ -206,7 +206,7 @@ The subagent prompt MUST emit `rule_class` for every finding. Use a slug from th
 |---|---|
 | Errors / failures | `silent-failure`, `swallowed-exception`, `error-code-wrong-branch`, `unhandled-rejection`, `missing-error-wrap`, `untyped-error` |
 | Performance | `n+1-query`, `sequential-await`, `unbounded-loop`, `missing-index`, `oversized-payload` |
-| Security | `injection-risk`, `auth-bypass`, `unvalidated-input`, `secret-in-code`, `cross-tenant-leak`, `type-coercion-write` |
+| Security | `injection-risk`, `auth-bypass`, `unvalidated-input`, `secret-in-code`, `cross-tenant-leak`, `type-coercion-write`, `weak-hash` |
 | Reusability | `reimplements-existing` |
 | Schema / data | `schema-overlap`, `table-consolidation-candidate`, `cross-table-fk-mismatch` |
 | Intent | `feature-flagged-as-bug`, `out-of-scope`, `unmet-goal` |
