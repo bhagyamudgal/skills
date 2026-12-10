@@ -11,7 +11,7 @@ Every review posted by `/review-pr` includes a hidden marker comment in the body
 <!-- review-pr:run sha=<head_sha_at_post_time> round=<round_number> -->
 ```
 
-Every posting run maps the semantic verdict first, per "Event mapping" in `${CLAUDE_SKILL_DIR}/references/github-posting.md`. Then query every page of prior tagged reviews; past 100 reviews, the newest sits on a later page. Only the viewer's reviews count: another account running `/review-pr` on the same PR has its own reviews, cache, and state, and its review cannot be updated by this one:
+Every posting run maps the semantic verdict first, per "Event mapping" in `${CLAUDE_SKILL_DIR}/references/github-posting.md`. Then query every page of prior tagged reviews; past 100 reviews, the newest sits on a later page. Only the viewer's reviews count: this account cannot update another account's review. Two accounts on one worktree share the state file and cache, so the cached `last_posted_review_id` may name the other account's review; the ownership checks below then fail and the run posts a fresh review:
 
 ```bash
 PRIOR_REVIEW_PAGES=$(gh api graphql --paginate --slurp -f query='
@@ -212,7 +212,7 @@ Report every outcome on the terminal block's Thread replies line. Recovery fallb
 
 ## Step 5-superseded: point outdated threads at their replacement
 
-Runs after Step 5-replies, or after Phase B when it does not run, and before Phase C, for each `ids.json` entry of tier `line` or `file` that carries `supersedes`. A finding that only repeats an outdated thread would otherwise leave two open threads for one defect. Rolling, blocked-by-open-threads, and monolithic posts open no new thread, so they skip this step and leave the outdated thread for the next run.
+Runs after Step 5-replies, or after Phase B when it does not run, and before Phase C, for each `ids.json` entry of tier `line` or `file` that carries `supersedes`. It also covers each leftover from an earlier run whose reply came back `confirmed-absent`: an unresolved, outdated, viewer-owned thread with no human reply and no `review-pr:superseded` reply whose `marker_id` matches an unresolved, non-outdated viewer-owned thread. That open thread is its replacement, and its first comment gives the URL in item 1. A finding that only repeats an outdated thread would otherwise leave two open threads for one defect. Rolling, blocked-by-open-threads, and monolithic posts open no new thread, so they skip this step and leave the outdated thread for the next run.
 
 1. Take the new thread's first comment `databaseId`: for a `file` entry, the `THREAD_COMMENT_ID` Phase B recorded against its `finding_id`; for a `line` entry, the Phase A read-back comment at its `path`, `line`, and frozen `line_comments.json` body. The new thread URL is `https://github.com/<owner>/<repo>/pull/<number>#discussion_r<databaseId>`.
 2. For each superseded thread, re-read its comments as in Step 5-replies item 1. Skip it, recorded `already-superseded`, when a `VIEWER` comment outside a `PENDING` review already carries `review-pr:superseded`, and recorded `left open (human reply)` when it holds any human reply, old or new, as defined in `phase1-timeline-state.md`; never reply on or resolve that thread, even when it is also `already-superseded`. Otherwise attach this reply to the pending review, so it publishes with the verdict. The `review-pr:` marker keeps Phase 1 from reading it as a human reply:
@@ -226,7 +226,7 @@ Runs after Step 5-replies, or after Phase B when it does not run, and before Pha
      | gh api graphql --input -)
    ```
 
-3. Read the reply back exactly as Step 5-replies item 3 does, matching the `review-pr:superseded by=<finding_id>` marker on that thread. `confirmed-absent` is reported and skips 8g for that thread; `reconcile-required` blocks Phase C.
+3. Read the reply back exactly as Step 5-replies item 3 does, matching the `review-pr:superseded by=<finding_id>` marker on that thread. `confirmed-absent` is reported and skips 8g for that thread, which the next run with a pending review picks up as a leftover; `reconcile-required` blocks Phase C.
 
 ### 8f. Resolve accepted dispute threads
 
