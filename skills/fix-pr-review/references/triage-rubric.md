@@ -6,6 +6,8 @@ Loaded by the triage subagent at STEP 4 of `triage-prompt.md`. Main never reads 
 
 ## STEP 4 rubric: apply in order, first match wins
 
+  R0. Applied at STEP 0.25 from `thread-dispositions.md` section 2. An item
+      it classified never reaches this rubric.
   R1. Self-contradictory or technically wrong → DISMISS
   R2. Hallucinated file:line (after dead-link re-anchor attempt failed) → DISMISS
   R4. Already fixed in current branch state (same-file or cross-file) →
@@ -102,7 +104,9 @@ Loaded by the triage subagent at STEP 4 of `triage-prompt.md`. Main never reads 
   R9. Ambiguous / needs user domain knowledge / needs code execution to
       verify → NEEDS-INPUT
 
-Rubric ordering rationale: R1/R2 are objective fact-checks (first). R4/R5 are
+Rubric ordering rationale: R0 is first because a thread the author and
+reviewer already settled, or left open for a pending action, must not be fixed,
+argued, or answered again. R1/R2 are objective fact-checks. R4/R5 are
 HIGH-SIGNAL dismissals, evaluated before R3 so a style nit on already-
 refactored code dismisses with the stronger "already fixed in abc123" reason
 instead of the weaker "pure style" reason. R3 comes after. R10 sits above R6

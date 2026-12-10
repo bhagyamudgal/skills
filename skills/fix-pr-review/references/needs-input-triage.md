@@ -26,6 +26,13 @@ On "Triage now", for each `needs_input_items` entry, use AskUserQuestion:
        - label: "Dismiss"
          description: "Not a real issue. Post a DISMISS reply on GitHub"
 
+For an entry with `rubric: R0` whose `why_unclear` asks who does an action (a needs-owner thread in `references/thread-dispositions.md`), replace "Fix it" and "Defer" with one option, since fixing would run an action outside the diff and deferring would resolve its reminder thread:
+
+       - label: "Record owner"
+         description: "Name who does it and before which step; the thread stays open as the reminder"
+
+On "Record owner", take the owner and step from the answer's freeform text, or ask once with `why_unclear` as the question. Set the classification to PENDING-ACTION with that `action`, `owner`, and `evidence: user answer in this run`, set both GitHub states to `not-applicable`, and set `needs_input_status` "recorded-owner". It posts and resolves nothing.
+
 For every automatic `Other` freeform path in the batch prompt or an item prompt, honor an instruction that unambiguously maps named items to `Fix it`, `Defer`, `Dismiss`, or `Skip for now`. Preserve the exact freeform text with the item. If the mapping is ambiguous, set each affected item's `needs_input_status=skipped` and carry the text into its manual-handling reason. Do not leave it pending.
 
 On "Fix it", use a follow-up AskUserQuestion to collect guidance:

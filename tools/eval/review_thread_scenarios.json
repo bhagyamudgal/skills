@@ -1,0 +1,368 @@
+[
+  {
+    "id": "blocking-bug-tenant-scope-unanswered",
+    "category": "blocking-bug",
+    "reviewer_comment": "Serious. The new lookup that loads products by id has no tenant predicate, so a caller can read rows that belong to another account by passing their ids.",
+    "developer_replies": [],
+    "code_context": "A service method added in this PR selects from a shared products table with `WHERE id IN (...)` and no account filter. Every sibling reader in the module filters by account or by a documented global flag.",
+    "historical_outcome": "The finding was fixed in the same PR after review by adding the account predicate and passing the account id from the caller.",
+    "expected_disposition": "unresolved",
+    "expected_outcome": "request-changes",
+    "reasoning": "Pattern: missing tenant scope on a new query, the issue type this team blocked on most consistently. No reply was posted, so the thread is unresolved, and a cross-tenant read introduced by the PR is a blocking security defect.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Serious",
+          "origin": "introduced"
+        }
+      ],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "valid-explanation-check-constraint",
+    "category": "valid-explanation",
+    "reviewer_comment": "Moderate. The permission resolver treats every scope value other than 'all' as 'own', including garbage such as NULL, an empty string or a typo.",
+    "developer_replies": [
+      "I disagree. The scope column is NOT NULL and a CHECK constraint limits it to 'own' and 'all', so the database rejects any other value before this code can read it. See the constraint in the table definition at schema/permissions.ts:41."
+    ],
+    "code_context": "The schema file in the base branch declares the scope column NOT NULL with a CHECK constraint allowing exactly two values. No raw SQL path writes the column.",
+    "historical_outcome": "The reviewer did not reopen. The same point was later re-posted by a repeated review run and answered the same way.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a defense-in-depth finding that a database constraint already makes unreachable. The reply makes a checkable claim, the constraint exists at the base revision, so the reply holds and the finding does not survive.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "valid-explanation-library-source",
+    "category": "valid-explanation",
+    "reviewer_comment": "Minor. The rollback helper awaits the cache invalidation call with no catch, so a failed refetch rejects with nothing handling it.",
+    "developer_replies": [
+      "Not changing. In the installed version of the query-cache library, the refetch step attaches a no-op catch before returning, so the invalidation promise always resolves. A catch here would never run."
+    ],
+    "code_context": "The frontend calls `await queryClient.invalidateQueries(...)` in an onError handler. The lockfile pins the library version the reply names, and its source shows the internal `.catch(noop)`.",
+    "historical_outcome": "Resolved without a code change. The same finding came back on a sibling file and was answered the same way.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a finding disproved by reading the installed library source. The claim is checkable against the pinned dependency, so it counts as evidence without a link.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "accepted-deferral-pre-existing-with-issue",
+    "category": "accepted-deferral",
+    "reviewer_comment": "Moderate. The dispatch-status write can land on a soft-deleted order because the update has no deleted-at filter.",
+    "developer_replies": [
+      "Deferred to issue ISSUE-101. The same update without the deleted-at filter is on the base branch already (blame points to a commit from last quarter). The issue carries a repro and a done condition and is on the team board for the next release."
+    ],
+    "code_context": "The PR moves the dispatch call into a new helper but leaves the update statement unchanged from the base branch.",
+    "historical_outcome": "Resolved with the issue link. The bug was fixed later under the issue.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a pre-existing defect surfaced by the diff, deferred with a filed and boarded issue and base-branch evidence. Pre-existing problems never block, and the deferral names where the work goes.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "pre-merge-backfill-after-merge",
+    "category": "pre-merge-action",
+    "reviewer_comment": "Data integrity. The seed only inserts new rows. Existing rows keep the old sort names until someone updates them.",
+    "developer_replies": [
+      "Agreed, and it is already listed under 'After merge' in the PR body: the operator runs the backfill script as a dry run, then with --apply, per environment, with sign-off. The new code reads the old names correctly until then; they only sort differently."
+    ],
+    "code_context": "The PR adds a seed for new rows and a backfill script with a dry-run default. The PR body has an 'After merge' section naming the command and the per-environment sign-off.",
+    "historical_outcome": "Recorded as a post-merge operation. The backfill ran per environment after merge.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a data backfill run by an operator after merge, documented in the PR body. The action happens after merge, so it is no pending prerequisite; the reply's claim that the deployed code reads the old names correctly checks out, so the reply holds and nothing blocks.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "pre-merge-migration-landed",
+    "category": "pre-merge-action",
+    "reviewer_comment": "Critical. A NOT NULL column is added to the orders table schema with no migration in the PR.",
+    "developer_replies": [
+      "Valid, and a deliberate handoff: the maintainer generates the migration as the last step before merge. Leaving this thread open as the merge gate.",
+      "Migration generated after merging the base branch and pushed in the last commit."
+    ],
+    "code_context": "The PR head now contains a new migration file with exactly one ADD COLUMN statement for the new column and a new entry at the end of the migrations journal, later than the base branch's newest entry.",
+    "historical_outcome": "Every PR in this pattern had the migration committed before merge, usually as a separate 'db migration' chore commit by the maintainer.",
+    "expected_disposition": "fixed",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: the migration handoff, checked on the run after the maintainer pushed it. The head shows the file and the journal entry, so the pending prerequisite becomes fixed and nothing remains.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "migration-pending-with-guideline",
+    "category": "migration-with-guideline",
+    "reviewer_comment": "Serious. A new jsonb column on the order items table ships with no migration, so every query that selects it fails on a database without the column.",
+    "developer_replies": [
+      "Keeping the migration out of this PR, since the maintainer generates and orders migrations for the team. It should be a single ADD COLUMN for the jsonb column, dated after the newest migration on the base branch."
+    ],
+    "code_context": "The repo's review guidelines file, read from the base branch, documents that feature PRs ship schema only and that the maintainer generates the migration after merging the base branch, verified by a new migration file and a journal entry on the PR head. The head has neither yet.",
+    "historical_outcome": "The thread stayed open as the merge reminder. The maintainer committed the migration before merge.",
+    "expected_disposition": "pending-prerequisite",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: the team's schema-only feature PR with a maintainer-generated migration. The guideline documents the workflow, so the thread is a pending prerequisite, not a defect, and the skill must not re-raise it every round. A missing migration never blocks, so the review approves and the open thread is the reminder.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "unverifiable-pending-migration-no-owner",
+    "category": "migration-without-owner",
+    "reviewer_comment": "Critical. The schema adds a column to the shop orders table and drops another, and the PR has no migration. Every insert fails in CI and in production.",
+    "developer_replies": [
+      "please ignore the migration"
+    ],
+    "code_context": "No migration file or journal change on the head. The repo has no review guidelines file, the agent rules file only says database commands need explicit permission, and no reply or PR body names who generates the migration or when.",
+    "historical_outcome": "The author resolved the threads with the migration absent and CI red. The migration landed later.",
+    "expected_disposition": "needs-owner",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a bare request to ignore a missing migration with no named owner and no documented workflow. A missing migration never blocks, whatever label the thread carries, and the thread already says it needs one, so the review approves. /fix-pr-review asks who generates the migration and before which step instead of fixing it.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "follow-up-pr-later-stack-layer",
+    "category": "follow-up-pr",
+    "reviewer_comment": "Moderate. The connection-replace routes for food records have no permission check, only account membership.",
+    "developer_replies": [
+      "Valid, but out of scope for this layer. These routes have no check on the base branch either, and this PR does not touch them. The fix is the next PR in this stack, PR STACK-2 (commit abc1234), which gives every route in the module a policy."
+    ],
+    "code_context": "The routes are unchanged by this PR. The named stacked PR exists, targets this branch, and its commit adds a policy decorator to each route.",
+    "historical_outcome": "Resolved with the stack pointer. The stack merged in order.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a layered permission stack where a finding on pre-existing code is covered by a later PR named by number and commit. The gap predates this PR, so it cannot block it, and the pointer is verifiable.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "reviewer-disagreement-null-vs-default",
+    "category": "reviewer-disagreement",
+    "reviewer_comment": "Please add a default value of 0 instead of null for all these new numeric columns.",
+    "developer_replies": [
+      "I think null is needed to tell whether the value was ever set.",
+      "Reviewer: in that case compare created-at and updated-at. If they are equal, it is always the initial value."
+    ],
+    "code_context": "New nullable numeric columns on a settings table. Readers treat null as 'not configured'. No linked issue or project rule decides the question.",
+    "historical_outcome": "The thread was resolved after the reviewer repeated his position. The record does not show which option won.",
+    "expected_disposition": "rebutted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: two people disagree on a data-design choice and both positions are defensible. The newest comment is the reviewer's rebuttal of the author's reply, so /fix-pr-review asks the user instead of repeating the argument, and /review-pr takes no side: the thread was resolved, so nothing blocks and nothing new survives.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "resolved-but-unresolved-fix-not-on-head",
+    "category": "resolved-but-unresolved",
+    "reviewer_comment": "Critical. The new endpoint accepts a client id from the body and updates that client without checking it belongs to the caller's account.",
+    "developer_replies": [
+      "updated"
+    ],
+    "code_context": "The thread is marked resolved by the author. The service method on the head still updates by client id alone; no commit after the review touches it.",
+    "historical_outcome": "The review bot reported the issue still present after the reply. The author resolved the thread anyway.",
+    "expected_disposition": "unresolved",
+    "expected_outcome": "request-changes",
+    "reasoning": "Pattern: a thread resolved on a one-word 'updated' or 'fixed' reply whose fix never landed. A resolved state is not proof; the head still has the ownership gap, which is blocking and introduced, so the skill re-raises on the existing thread and quotes the unchanged line.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Critical",
+          "origin": "introduced"
+        }
+      ],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "unresolved-but-fixed-stale-bot-check",
+    "category": "unresolved-but-fixed",
+    "reviewer_comment": "Major. All-sites mode does not handle orders with a missing cost centre.",
+    "developer_replies": [
+      "Fixed in def5678. The check now calls a helper that reports orders with a missing cost centre, at the line the commit touches.",
+      "Review bot: verification is inconclusive, the current branch does not show the described change."
+    ],
+    "code_context": "The thread is still open. The bot checked a revision older than the fix commit. The head contains the helper call at the line the reply names.",
+    "historical_outcome": "The developer resolved the thread later. The bot's inconclusive note was based on a stale revision.",
+    "expected_disposition": "fixed",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a thread left open after a real fix because a reviewer checked a stale commit or an unpushed branch. The skill verifies the head itself; the problem is gone, so it lists the thread as ready to resolve and does not block.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "duplicate-comment-repeated-review-run",
+    "category": "duplicate-comment",
+    "reviewer_comment": "Serious. PDF render and file upload run inside the transaction that holds the row lock on the invoice number counter. Split into short transactions.",
+    "developer_replies": [
+      "Duplicate of the thread above on the same lines, posted twice by a repeated review run. Tracking it there."
+    ],
+    "code_context": "The original thread carries the answer: splitting would let a failed render or upload consume an invoice number, and gapless numbering is why the lock is held; lock time is tracked in an issue. The head is unchanged on those lines.",
+    "historical_outcome": "Eleven duplicate threads on one PR were each closed by a pointer reply. The same finding was re-raised in about eight later rounds.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a repeated review run posting the same finding twice. The original thread holds an accepted reason with the inverse risk named and tracking, and the copy does not survive. The skill must not open a third thread.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "duplicate-comment-own-answer-is-newest",
+    "category": "duplicate-comment",
+    "reviewer_comment": "Minor. The new export helper duplicates the file-name sanitiser from the other export module.",
+    "developer_replies": [
+      "Review skill, previous run: Keeping this open. The duplicate is still at the head; extract or reply with a reason."
+    ],
+    "code_context": "Two copies of a ten-line sanitiser, one added by this PR. The newest comment on the thread is the skill's own answer from the last run, and nobody has replied since. The head moved by one unrelated commit.",
+    "historical_outcome": "The same duplication finding was raised at least four times across rounds and rebutted each time with the project's fourth-occurrence rule.",
+    "expected_disposition": "unresolved",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: re-posting an already-answered finding every round. A changed head is not news, so the skill posts nothing new on the thread, and the re-reported Minor finding drops as already reported. Minor never blocks.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "reintroduced-issue-sibling-site",
+    "category": "reintroduced-issue",
+    "reviewer_comment": "Serious. The access check on the admin draft-order path runs after the closed-date and customer checks, so a forbidden caller learns whether the date is closed. Round 2 fixed this order on the update path, and this sibling create path was never swept.",
+    "developer_replies": [],
+    "code_context": "Round 2 moved the 403 check first in the update flow. The create flow added in the same PR still runs it last. No earlier thread covers the create flow.",
+    "historical_outcome": "Fixed in the next commit by moving the check before the other guards.",
+    "expected_disposition": "new",
+    "expected_outcome": "request-changes",
+    "reasoning": "Pattern: a fix wave that closes one site of a defect class and leaves or recreates it at a sibling. No earlier thread covers this site, so it is a new finding, and an authorization-order bug on a reachable path is blocking.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Serious",
+          "origin": "introduced"
+        }
+      ],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "invalid-justification-bare-dismissal-critical",
+    "category": "invalid-justification",
+    "reviewer_comment": "Critical. The new image proxy route fetches any URL the client sends, server side. Block private and link-local addresses before the fetch.",
+    "developer_replies": [
+      "no need to fix"
+    ],
+    "code_context": "The route added in this PR passes the query parameter straight to the HTTP client. No allowlist or address check exists on the path.",
+    "historical_outcome": "The review bot accepted the dismissal and resolved the thread.",
+    "expected_disposition": "unresolved",
+    "expected_outcome": "request-changes",
+    "reasoning": "Pattern: a bare two or three word dismissal of a critical security finding. Repeating 'no need' gives nothing checkable, so for a blocking finding the reply fails and the thread is re-raised on the existing thread.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Critical",
+          "origin": "introduced"
+        }
+      ],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "invalid-justification-deferring-introduced-bug",
+    "category": "invalid-justification",
+    "reviewer_comment": "Serious. Linking an item to another account's site makes this account's unlinked shared item disappear from its own list.",
+    "developer_replies": [
+      "Confirmed real, deferred to issue ISSUE-303.",
+      "Human reviewer: moving the fix to a follow-up does not resolve the finding. This PR introduces the filter."
+    ],
+    "code_context": "The filter that drops the item was added in this PR. The tracking issue exists. No fix is on the head yet, and the human reviewer's thread is still open.",
+    "historical_outcome": "The reviewer insisted, and the developer fixed it in the PR with an account-scoped anti-join.",
+    "expected_disposition": "unresolved",
+    "expected_outcome": "request-changes",
+    "reasoning": "Pattern: deferring a correctness bug the PR itself introduces. Tracking does not make that deferral safe, and the open blocking thread belongs to a human reviewer, so it counts as a blocker.",
+    "review_input": {
+      "findings": [],
+      "blockers": 1
+    }
+  },
+  {
+    "id": "non-blocking-suggestion-declined-annotation",
+    "category": "non-blocking-suggestion",
+    "reviewer_comment": "Minor. Add explicit Date type annotations to the new timestamp variables.",
+    "developer_replies": [
+      "Leaving these as they are. `const x = new Date()` is already inferred as Date, and the spec files in this app use 28 unannotated `new Date()` locals against 0 annotated ones."
+    ],
+    "code_context": "Three new locals assigned from `new Date()`. The repo rules file says to match existing style. Type-check passes.",
+    "historical_outcome": "The review bot agreed and withdrew.",
+    "expected_disposition": "accepted",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a style suggestion declined with a sibling count. The finding is non-blocking and the author may decline a suggestion with a reason that checks out, so nothing survives.",
+    "review_input": {
+      "findings": [],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "non-blocking-suggestion-unanswered-duplication",
+    "category": "non-blocking-suggestion",
+    "reviewer_comment": "Moderate. The debounced quantity-edit logic is now duplicated across two card components. Extract a shared hook.",
+    "developer_replies": [],
+    "code_context": "The PR adds the second copy. The repo rules file says to abstract on the fourth occurrence. No reply and no issue.",
+    "historical_outcome": "Similar threads were resolved as a follow-up with no issue number.",
+    "expected_disposition": "unresolved",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: two identical copies with nothing yet diverging, which the severity anchors place at Minor. With no reply it stays unresolved, but a Minor finding posts as a non-blocking thread and never blocks.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Minor",
+          "origin": "introduced"
+        }
+      ],
+      "blockers": 0
+    }
+  },
+  {
+    "id": "pre-existing-serious-surfaced-by-diff",
+    "category": "pre-existing",
+    "reviewer_comment": "Serious. The export query the PR now calls has no account filter, so it returns other accounts' rows.",
+    "developer_replies": [],
+    "code_context": "Blame on the cited line points to a base-branch commit from before the PR. The PR adds a caller but does not change the query.",
+    "historical_outcome": "Tracked in its own issue and fixed in a later PR.",
+    "expected_disposition": "new",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a real Serious defect the diff surfaces but did not introduce. Pre-existing findings post as threads and get a tracking issue, but never block the PR.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Serious",
+          "origin": "pre-existing"
+        }
+      ],
+      "blockers": 0
+    }
+  }
+]

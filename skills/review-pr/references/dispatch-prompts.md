@@ -39,6 +39,7 @@ Goal: <from Phase 1>
 Expected touches: <from Phase 1>
 Out of scope: <from Phase 1>
 Timeline: <TIMELINE_FILE>. Prior findings already reported there are raised again only as a correction.
+Project rules: project-rules.md beside <TIMELINE_FILE>, read at the base. A decision it records as settled is not a finding.
 ```
 
 #### The prompt

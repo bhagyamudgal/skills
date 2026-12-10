@@ -306,7 +306,7 @@ Covers every finding posted this round with `Origin: pre-existing`, plus every p
 
 1. Invoke `file-issue` for the PR's repository. The issue names the file, line, blame commit, and the finding's issue, why, and suggested fix, and links the review thread as the place it was found. When `file-issue` resolves it as a duplicate of an existing issue, that issue is the tracking issue. The `/review-pr` invocation authorizes this filing, and `preflight-mutations` still runs before it.
 2. Record the issue URL for 8e the moment it exists, before any reply, so a later failure never files twice.
-3. Reply on the finding's thread: `Tracked in <issue URL>. Pre-existing code, so it does not block this PR.` Then resolve the thread. The next round drops the finding as already reported, and `/fix-pr-review` skips resolved threads.
+3. Reply on the finding's thread: `Tracked in <issue URL>. Pre-existing code, so it does not block this PR.` Skip the reply when the thread's newest comment is already that reply. Then resolve the thread. The next round drops the finding as already reported, and `/fix-pr-review` skips resolved threads.
 
 On the blocked-by-open-threads path the finding has no thread: file the issue and skip the reply. When filing fails, leave the thread open, report `not tracked (<reason>)` in the Pre-existing section, and let the next round retry. When the reply or resolve fails after filing, keep the URL and report `tracked, thread left open (<reason>)`. The marker still keeps that thread out of `OPEN_BLOCKERS`. A failure in this step never changes the verdict.
 
