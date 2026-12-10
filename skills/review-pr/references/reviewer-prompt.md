@@ -101,6 +101,37 @@ If true, ALSO load and follow `<SKILL_DIR>/references/schema-design-checks.md` f
      downstream consumer in this pass, including consumers the diff does not touch.
      Error chains are static and fully traceable, so one pass can cover every layer.
      A layer per round is a cascade.
+   - **Schema change with no migration**: a new table, column, index, enum, or constraint
+     in the schema source, in a repo that keeps migrations (find the migrations directory
+     and its journal), with no migration in the diff that creates it. The `Trigger path`
+     is the deploy plus the production call that meets the missing object, cited as
+     `file:line`. A missing table, column, enum, or enum value fails that call, and so
+     does a missing unique index or constraint that an upsert's conflict target names.
+     Any other missing constraint lets the write it should reject store a duplicate or
+     invalid row. Any other missing index only slows the query it serves: grade that by
+     the load it adds, not by the Serious anchor for a missing migration. Look in the diff and in the migrations directory at the
+     head before filing. A PR description that says the migration ships separately does
+     not excuse it: merging this PR alone still deploys a schema the database lacks.
+   - **Cache invalidation for a new or changed write**: when the diff adds or changes a
+     mutation, hook, or handler that writes data, list every client cache entry that reads
+     that data (React Query or SWR keys, stores, print and export views) and check that
+     the write invalidates or updates each one. A missing one is a finding, and its
+     `Trigger path` is the user's write followed by opening the view that reads the stale
+     entry. A sibling write on the base branch with the same gap does not excuse a new
+     write.
+   - **Every entry point of a changed contract**: when the diff adds or changes a required
+     parameter, payload field, or context value (such as a `nestedPath`) on an API,
+     mutation, or handler, list every caller of it in the changed app, using the same
+     caller search as the class sweep. Count each button, quick-search, modal, drag-drop,
+     and keyboard path. Confirm each one passes the new value. A caller that does not is a
+     finding, and its `Trigger path` is the user action through that entry point. When a
+     selection or tick state feeds a destructive action (Remove, Delete), check that a
+     partial or nested selection maps to exactly the rows the user ticked.
+
+     REQUIRED audit field on every changed contract. Use this EXACT name `entry_points:`:
+
+       entry_points:
+         - <contract>: <file:line> passes | omits, <one clause>
 
      REQUIRED audit field on every such finding. Use this EXACT name `consumers:`:
 
@@ -121,11 +152,13 @@ If true, ALSO load and follow `<SKILL_DIR>/references/schema-design-checks.md` f
 - Prior findings stay closed. **Exception**: if you believe a prior finding was wrong, report it with `Category: Prior-finding-correction` + concrete explanation. When the timeline shows the author answered that thread, the correction must quote the reply claim it refutes, name new evidence, and link the thread.
 - Findings in `PRIOR_STATE.findings` with `status in {resolved, dismissed, wontfix}` stay closed too, except `origin: pre-existing` entries: report those again whenever you see them, and the critic decides whether a later commit made them this PR's. Re-raise any other one only when the diff shows the resolving code was reverted (mark `status` as `regression`), or as a `Prior-finding-correction` that meets the answered-thread bar above.
 - Raise a conditional issue, like "this COULD become a problem if X", only when X shows as a codebase signal in the diff.
-- A defect nothing real can reach is not a finding, however wrong the code looks in isolation. Trace the `Trigger path:` by reading the call sites.
+- An item the PR description defers or calls out of scope stays out of scope only when merging this PR without it breaks nothing. When merging this PR alone ships the defect, such as a schema with no migration or a removed guard, report it anyway, with the merge itself as the `Trigger path`.
+- A defect nothing real can reach never blocks, however wrong the code looks in isolation. Trace the `Trigger path:` by reading the call sites. When nothing reaches it, report it as a Minor finding with `Trigger path: latent: <why>`, or leave it out when it is only hardening.
 - No finding that only holds for untyped or hand-crafted input when every caller in the repo is typed or validated upstream. The exception is a value that crosses a trust boundary: an HTTP body, a webhook, a file import, a DB row written by another service, or env or config read at runtime. Name that boundary in the `Trigger path`.
 - A race inside one process names the exact `await` or yield point between the check and the act, as `file:line`. JavaScript runs each synchronous stretch to completion, so a check and a state flip with no `await` between them cannot interleave with other tasks. A synchronous callback called between them can still re-enter the same function before the flip, so name that call site as the yield point. A race across processes, workers, or machines names both actors and the shared resource instead. Search the tests for one that asserts the opposite for this same trigger, such as a "concurrent calls run once" case, and quote it if it exists. No named yield point or actors, or a test that rules out this exact trigger, means no finding.
 - A "fails on existing data" finding (a NOT NULL add, a unique index, a narrowed type) shows the writer or the deployed environment that can hold that data. A table created in an unmerged migration that no code writes yet has no existing rows.
-- A claim about how a library, framework, or database engine behaves cites the library source (`node_modules/<lib>/<file>:<line>`) or the docs for the installed version. Without one, write `Cannot assess: would need <lib> source or docs for <version>` instead of a finding.
+- A claim about how a library, framework, or database engine behaves cites the library source (`node_modules/<lib>/<file>:<line>`) or the docs for the installed version. Without one, write `Cannot assess: would need <lib> source or docs for <version>` instead of a finding. That covers whether a hook, query, or callback runs synchronously or asynchronously: read the version from the lockfile and check that version's source.
+- A Security finding, or any Serious or Critical finding about access, follows the Security bar in `finding-output-format.md`: read and cite the route's auth decorators and guards and the service queries before claiming a missing ownership or account check.
 - Defensive hardening with no reachable trigger is not a finding. That covers extra validation on an internal or admin-only path whose one caller already validates. If it is worth a mention, write it as a Minor finding with `Trigger path: latent: <why>`, which never blocks the PR.
 - Point every finding at a `File: <path>`. Give the line when you can name it on the post-image side; leave it off for module-scope findings, which route to file-level review comments.
 - Raise missing tests only where this PR was expected to add them. Advice that would fit any PR belongs to no PR.

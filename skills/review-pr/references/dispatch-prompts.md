@@ -63,5 +63,5 @@ Read the closed-findings list in <TIMELINE_FILE>.
 Re-raise one only when the diff shows the resolving code was reverted.
 
 ## Trigger path
-End every finding with `Trigger path:` naming the production caller, user action, or data that reaches it, as file:line, or `latent: <why>`. Tests are not production callers, but broken test or build tooling and a published package's exports are reachable. A latent finding is Minor.
+End every finding with `Trigger path:` naming the production caller, user action, or data that reaches it, as file:line, or `latent: <why>`. Tests are not production callers, but broken test or build tooling and the exports of a package published to a registry (not a private workspace package) are reachable. A latent finding is Minor.
 ```

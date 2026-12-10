@@ -22,6 +22,13 @@ Report ONLY findings that require seeing two or more files at once:
 3. A value, sentinel, or thrown error introduced in one file whose consumers in OTHER files
    don't handle it.
 4. A guard or contract asserted in one file and contradicted in another.
+5. A required parameter, payload field, or context value (such as a `nestedPath`) added to
+   an API, mutation, or handler in one file, and a caller in another file that does not
+   pass it. List every caller in the changed app: each button, quick-search, modal,
+   drag-drop, and keyboard path. The `Trigger path` is the user action through the caller
+   that omits it. The same goes for a selection or tick state in one file that feeds a
+   destructive action (Remove, Delete) in another: a partial or nested selection must map
+   to exactly the rows the user ticked.
 
 For each finding, cite EVERY file:line involved. A finding naming only one file is by
 definition not cross-cutting; drop it.

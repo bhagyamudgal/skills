@@ -25,7 +25,7 @@ SEVERITY_PREFIX = {"Critical": "C", "Serious": "S", "Moderate": "M", "Minor": "m
 BLOCKING_SEVERITIES = ["Critical", "Serious", "Moderate"]
 VERDICT_EMOJI = {"approve": "✅", "request-changes": "❌"}
 ORIGINS = ["introduced", "pre-existing"]
-FINDING_REQUIRED = ["finding_id", "severity", "category", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
+FINDING_REQUIRED = ["finding_id", "severity", "category", "rule_class", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
 RESOLVED_REQUIRED = ["label", "location", "issue", "round", "commit"]
 BLOCKER_REQUIRED = ["path", "author", "issue"]
 REPLY_TEXT_REQUIRED = {"accepted": ["location", "reason"], "correction": ["location", "quote", "evidence"], "needs-pointer": ["location"]}
@@ -38,6 +38,7 @@ DETAILS_IN_COMMENTS = "*Details in review comments below.*"
 DETAILS_BELOW = "*Details below.*"
 NON_BLOCKING_NOTE = "Every new finding is Minor and non-blocking. None of them holds this PR."
 NON_BLOCKING_MARKER = "<!-- review-pr:blocking=false -->"
+RULE_CLASS_PATTERN = r"[a-z0-9][a-z0-9+._-]*"
 NEEDS_POINTER_TEXT = "I'm keeping this finding open. Your reply doesn't name a test, doc, issue, or file:line I can check against the code. Reply with one, as a new comment rather than an edit, and the next review run re-checks the finding."
 
 EXAMPLE = {
@@ -50,6 +51,7 @@ EXAMPLE = {
             "finding_id": "3f2a9c1d7e",
             "severity": "Serious",
             "category": "Intent",
+            "rule_class": "hardcoded-fallback",
             "file": "apps/backend/src/import/address.ts",
             "line": 42,
             "issue": "A blank country cell falls back to a hardcoded country.",
@@ -100,7 +102,7 @@ def header_target(rest):
     return None
 
 
-def parse_diff(diff_text):
+def parse_diff(diff_text, added_only=False):
     files = {}
     current = None
     expect_new_header = False
@@ -120,7 +122,8 @@ def parse_diff(diff_text):
                 old_left -= 1
                 continue
             if tag in (" ", ""):
-                files[current].add(counter)
+                if not added_only:
+                    files[current].add(counter)
                 counter += 1
                 new_left -= 1
                 old_left -= 1
@@ -221,6 +224,8 @@ def finding_problems(index, finding):
         problems.append(f"{label} is pre-existing and needs blame (short commit SHA)")
     if "\n" in str(finding.get("issue", "")):
         problems.append(f"{label}.issue must be one line")
+    if is_text(finding.get("rule_class")) and not re.fullmatch(RULE_CLASS_PATTERN, finding["rule_class"]):
+        problems.append(f"{label}.rule_class must be the lowercase slug from finding-state-schema.md")
     if "thread_id" in finding and not is_thread_id(finding["thread_id"]):
         problems.append(f"{label}.thread_id must be the PRRT_ node ID of the disputed thread it keeps")
     return problems
@@ -362,15 +367,20 @@ def assign_labels(findings):
     return labelled
 
 
-def route(finding, diff_files, body_only):
+def is_anchored(line, path, diff_files, added_files):
+    return line in diff_files[path] and (line != 1 or line in added_files.get(path, set()))
+
+
+def route(finding, diff_files, added_files, body_only):
     if finding.get("thread_id") and not body_only:
         return "existing"
     path = finding.get("file")
     if body_only or not path or path not in diff_files:
         return "body"
-    if finding.get("line") in diff_files[path]:
-        return "line"
-    return "file"
+    line = finding.get("line")
+    if line is None:
+        return "file"
+    return "line" if is_anchored(line, path, diff_files, added_files) else "body"
 
 
 def location(finding):
@@ -403,6 +413,10 @@ def finding_table(findings):
     return "\n".join(["| # | Sev | File | Issue |", "|---|-----|------|-------|"] + rows)
 
 
+def finding_marker(finding):
+    return f"<!-- review-pr:finding id={finding['finding_id']} rule={finding['rule_class']} -->"
+
+
 def comment_body(finding):
     header = f"{SEVERITY_EMOJI[finding['severity']]} **{finding['severity']}** · {finding['category']}"
     if not is_introduced(finding):
@@ -421,6 +435,7 @@ def comment_body(finding):
         f"**Inverse risk**: {finding['inverse_risk']}",
         f"**Class-sites**: {finding['class_sites']}",
     ])
+    parts.append(finding_marker(finding))
     if not is_introduced(finding):
         parts.append("<!-- review-pr:origin=pre-existing -->")
     elif not is_blocking(finding):
@@ -519,8 +534,9 @@ def reply_body(reply, head_sha, kept_finding=None):
 
 def render(review, diff_text, meta):
     diff_files = parse_diff(diff_text)
+    added_files = parse_diff(diff_text, added_only=True)
     body_only = bool(review.get("blockers"))
-    routed = [(finding, route(finding, diff_files, body_only)) for finding in assign_labels(review.get("findings") or [])]
+    routed = [(finding, route(finding, diff_files, added_files, body_only)) for finding in assign_labels(review.get("findings") or [])]
     kept = {finding["thread_id"]: finding for finding, _ in routed if finding.get("thread_id")}
     return {
         "summary.md": summary_body(review, routed, meta, DETAILS_IN_COMMENTS),
@@ -538,9 +554,11 @@ def render(review, diff_text, meta):
     }
 
 
-def demotions(outputs):
-    return [f"{entry['label']} {entry['file']}:{entry['line']} is not on the diff's post-image side; posting it as {entry['tier']}"
-            for entry in outputs["ids.json"] if entry.get("line") is not None and entry["tier"] in ("file", "body")]
+def demotions(outputs, review):
+    if review.get("blockers"):
+        return []
+    return [f"{entry['label']} {entry['file']}:{entry['line']} falls outside every diff hunk on the post-image side (line 1 counts only when the diff adds it); re-anchor it or it posts in the body"
+            for entry in outputs["ids.json"] if entry.get("line") is not None and entry["tier"] == "body"]
 
 
 def size_problems(outputs):
@@ -633,7 +651,7 @@ def main(argv=None):
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 2
-    for warning in demotions(outputs):
+    for warning in demotions(outputs, review):
         print(warning, file=sys.stderr)
     if len(outputs["monolithic.md"]) > GITHUB_BODY_LIMIT:
         print(f"monolithic.md is over GitHub's {GITHUB_BODY_LIMIT}-character limit; a monolithic post of it would be rejected", file=sys.stderr)
