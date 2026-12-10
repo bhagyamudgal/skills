@@ -1,6 +1,6 @@
 ---
 name: review-pr
-description: Review a GitHub PR, then automatically request changes for any Moderate-or-above finding or approve a review with only Minor notes or none. Use on a PR URL when the ask is to produce and submit findings; when findings already exist and the ask is to act on them, use /fix-pr-review. Batch mode covers 2+ PRs or "review all open PRs". For local uncommitted changes, use /parallel-review.
+description: Review a GitHub PR, then automatically request changes for blocking findings or approve a review without them. Use on a PR URL when the ask is to produce and submit findings; when findings already exist and the ask is to act on them, use /fix-pr-review. Batch mode covers 2+ PRs or "review all open PRs". For local uncommitted changes, use /parallel-review.
 ---
 
 # /review-pr: Deep GitHub PR Review
@@ -497,7 +497,7 @@ Open blockers here are `OPEN_BLOCKERS` minus every thread with an `accepted` `DI
 A finding blocks when it is `Origin: introduced` and Moderate or above. Minor findings never block: they still post as threads, and the body lists them as non-blocking.
 
 - One or more surviving blocking findings → `request-changes`
-- No surviving blocking findings AND no open blockers → `approve`, Minor findings included. A self-review posts it with `COMMENT`, and the body keeps the `✅ approve` verdict line that rerun Step 0b reads as the approved marker.
+- No surviving blocking findings AND no open blockers → `approve`, since only Critical, Serious, or Moderate block and a surviving Minor never does. A self-review posts it with `COMMENT`, and the body keeps the `✅ approve` verdict line that rerun Step 0b reads as the approved marker.
 - No surviving blocking findings BUT one or more open blockers (as counted above) → `request-changes` on the blocked-by-open-threads path. Dedupe was right to drop the re-reported findings, so no new threads go up. The review posts body-only with the event, and its body lists every blocker as `path:line` (`path` alone for file-level threads with no line), author, and one-line issue. A self-review posts the same body with `COMMENT`, keeping the semantic `request-changes` verdict in the body and terminal output. Pre-existing findings on this path go in that body under `### Pre-existing` without threads, and Phase 4 still tracks each in its own issue. Minor introduced findings on this path also go in the body without threads, under a lead that names them non-blocking. Thread coverage prints `0/<P>`, where `<P>` is the pre-existing count plus the introduced Minor count, with the reason pointing at the blocking-threads list.
 
 At any round, if `cascade_share > 0.5`, prepend to the verdict reason:

@@ -21,11 +21,11 @@ import unittest
 import review_pr_load
 import review_pr_tokens
 
-CORPUS_CEILING = 244153
+CORPUS_CEILING = 244207
 CEILINGS = {
-    "parallel-standard/round-1": (172081, 172081, 15),
-    "parallel-chunked/round-1": (173616, 173616, 15),
-    "parallel-standard/with-step6-reload": (172081, 185803, 15),
+    "parallel-standard/round-1": (172109, 172109, 15),
+    "parallel-chunked/round-1": (173644, 173644, 15),
+    "parallel-standard/with-step6-reload": (172109, 185831, 15),
 }
 DELTA_CEILINGS = {"delta_distinct": 5755, "delta_with_repeats": 5755,
                   "network": 0}
