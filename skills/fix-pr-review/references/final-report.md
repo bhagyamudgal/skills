@@ -122,10 +122,8 @@ Convergence: converged. All <F> fixes class-complete, inverse risk absent, no ne
 
 ## Settled (<count>)
   [S1] <thread URL>: <reason>. Settled by <settled_by source>. Left open, no reply.
-  <k> replies not repeated because the newest comment was already ours.
 
-# Render one [S<n>] line per SETTLED item, and the last line only when any
-# item carries `never_repeat_skip`. Omit the section when both are empty.
+# Render one [S<n>] line per SETTLED item. Omit the section when there are none.
 
 ## Deferred (<count>)
   [E1] src/legacy/parser.ts:210: streaming refactor out of scope for this PR
@@ -164,6 +162,9 @@ Convergence: converged. All <F> fixes class-complete, inverse risk absent, no ne
   [D2] posted ✓  resolved ✓  src/auth/util.ts:12
   [E1] posted ✓  resolved ✓  src/legacy/parser.ts:210
 
+  <k> replies not repeated because the newest comment was already ours.
+
+# Render the not-repeated line only when any item carries `never_repeat_skip`.
 # Omit every entry whose reply_state and resolve_state are both not-applicable;
 # `has_github_surface=false` means there is no GitHub acceptance surface,
 # regardless of whether the input came from GitHub or a local file.

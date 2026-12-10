@@ -342,6 +342,7 @@ Return the plan in this EXACT format. Missing required fields cause rejection.
 
 ## NEEDS-INPUT (<count>)
 [N1] <file:line>: <comment ask>
+     thread_id: <id, or "none" for a nitpick or local item>
      html_url: <direct URL>
      rubric: R0|R9|R10
      grounding_a: <what code>

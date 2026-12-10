@@ -236,7 +236,7 @@ Pass loaded suppressions into the subagent prompt as a `## Review suppressions` 
 
 ### Load project review guidelines (main agent, before dispatch)
 
-Read `CLAUDE.md` and `AGENTS.md` at the repo root, plus `.claude/review-guidelines.md`, at the same trusted base the suppressions step resolved, with the same commands and the same rules. Join the ones that exist, each under its path as a heading, into `GUIDELINES`. When no trusted base exists or the base has none of them, set `GUIDELINES = ""` and log it. Pass it as the prompt's `## Project review guidelines` section, so a rule the PR adds cannot settle a thread on that PR.
+Read `CLAUDE.md` and `AGENTS.md` at the repo root and in each directory above a changed file, plus `.claude/review-guidelines.md`, at the same trusted base the suppressions step resolved, with the same commands and the same rules. Join the ones that exist, each under its path as a heading, into `GUIDELINES`. When no trusted base exists or the base has none of them, set `GUIDELINES = ""` and log it. Pass it as the prompt's `## Project review guidelines` section, so a rule the PR adds cannot settle a thread on that PR.
 
 ### Dispatch
 
@@ -266,7 +266,8 @@ Before anything is shown to the user, mechanically validate the classifier's out
 - Every FIX MUST have non-empty `test_scenario`. For `change_class: hardening`, the value MUST be exactly `smoke test, happy path unchanged`. For `change_class: logic-change`, the value MUST be a 1-sentence concrete repro (not just "verify it works").
 - Every FIX MUST have non-empty `inverse_risk` that either names a specific failure mode or is exactly `none, pure addition`. Hedges fail validation: an empty value, or anything of the shape "could have issues" / "minor risk" / "some risk" / "possible regression" / "none" on its own. A named failure mode says what breaks, where. Phase 5.5 consumes this field; an unnamed risk is unverifiable there.
 - Every FIX MUST have a `class_completeness` block with a non-empty `verdict` starting with either `COMPLETE` or `INCOMPLETE`. `INCOMPLETE` MUST name the excluded sites and give a reason for each. An `INCOMPLETE` verdict with no per-site reason fails validation.
-- Every PENDING-ACTION MUST have non-empty `action`, `owner`, and `evidence`, and every SETTLED a non-empty `settled_by`. Each MUST cite one of: a comment URL in any item's `conversation`, the PR URL (its body) or a comment URL in `PR_CONVERSATION`, or a heading in `GUIDELINES`.
+- Every PENDING-ACTION MUST have non-empty `action`, `owner`, and `evidence`, and every SETTLED a non-empty `settled_by`. Each MUST cite one of: a comment URL in any item's `conversation`, the PR URL (its body) or a comment URL in `PR_CONVERSATION`, or a heading in `GUIDELINES`. A PENDING-ACTION's cited comment MUST have role `pr-author` or `viewer`.
+- Every NEEDS-INPUT with `rubric: R0` MUST have a non-empty `thread_id`.
 - Every NEEDS-INPUT with `rubric: R0` MUST have a `why_unclear` in one of the two R0 shapes in `references/thread-dispositions.md` section 2: a rebuttal naming both the author reply URL and the reviewer rebuttal URL, or a needs-owner question naming the action.
 - Every NEEDS-INPUT with `rubric: R10` MUST have a `why_unclear` carrying all three of its `current:`, `proposed:`, and `intent evidence:` parts, each non-empty. The shape itself lives in `references/triage-rubric.md`. `found nothing` is a valid evidence value; an empty one is not.
 - Every item MUST have non-empty `grounding_a` and `grounding_b`.

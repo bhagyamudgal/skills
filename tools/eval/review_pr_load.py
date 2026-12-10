@@ -167,8 +167,10 @@ def network_calls(mode, chunks=1, hunter=True, linked_issues=0,
                   file_level_findings=0, cross_repo=True):
     """Prescribed gh calls for a fresh run. Phase 1 is view, diff, the
     post-diff OID re-read, viewer, threads, cwd repo lookup and
-    coderabbit-config, plus the tree fetch and suppressions read when
-    cross-repo, plus one fetch per linked issue. The author comes from the
+    coderabbit-config, plus the tree fetch, suppressions read, and the three
+    root project-rule reads (CLAUDE.md, AGENTS.md, review-guidelines.md) when
+    cross-repo, plus one fetch per linked issue. Nested project-rule reads
+    scale with the changed directories and are reported separately. The author comes from the
     metadata response, never a second fetch. Phase 2 dispatches subagents
     through the Agent tool with staged files, so it costs zero gh calls in
     every mode. Phase 4 is the prior-review query, create, the create
@@ -179,7 +181,7 @@ def network_calls(mode, chunks=1, hunter=True, linked_issues=0,
     V1/V2/V3, the per-finding blame and base comparison of step 4.57, the
     pre-existing tracking of posting step 8c, and re-run thread resolution
     are unbounded by the text and reported separately."""
-    phase1 = 9 if cross_repo else 7
+    phase1 = 12 if cross_repo else 7
     phase1 += linked_issues
     phase2 = 0
     phase4 = 6 + file_level_findings

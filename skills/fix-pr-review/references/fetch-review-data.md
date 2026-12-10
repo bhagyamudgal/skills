@@ -75,6 +75,8 @@ query($threadId:ID!, $after:String) {
 }'
 ```
 
+Repeat it with the returned `endCursor` while `pageInfo.hasNextPage` is true.
+
 Filter to `isResolved == false` after every page completes. Resolved threads need no change.
 
 **Also** fetch the latest CodeRabbit review body and pull the Prompt for AI agents block. That block holds nitpicks that never show up as threads:
@@ -110,10 +112,10 @@ Thread dispositions count the PR body and PR conversation comments as evidence, 
 
 ```bash
 gh api "repos/<owner>/<repo>/issues/<num>/comments" --paginate \
-  -q '.[] | {author: .user.login, type: .user.type, createdAt: .created_at, body, url: .html_url}'
+  -q '.[] | {author: {login: .user.login, __typename: .user.type}, createdAt: .created_at, body, url: .html_url}'
 ```
 
-Build `PR_CONVERSATION = { body: <pullRequest.body>, url: <pullRequest.url>, comments: [...] }`, oldest first, each comment with `role` set as at the bottom of this file (`bot` when `type` is `Bot`). Phase 3 passes it to the triage prompt. Local-file input has none.
+Build `PR_CONVERSATION = { body: <pullRequest.body>, url: <pullRequest.url>, comments: [...] }`, oldest first, each comment with `role` set as at the bottom of this file. Phase 3 passes it to the triage prompt. Local-file input has none.
 
 ## Parse CodeRabbit body's AI prompt block when present
 
@@ -146,4 +148,4 @@ Comment {
 }
 ```
 
-Set `role` from the comment author: `viewer` when it equals `viewer.login`, else `pr-author` when it equals the PR's `author.login`, else `bot` when `author.__typename == "Bot"`, else `reviewer`. When the viewer is the PR author, `viewer` wins and also states the author's position. `/fix-pr-review` replies carry `viewer`, and section 1 of `references/thread-dispositions.md` counts them as the author's position.
+Set `role` from the comment author: `viewer` when it equals `viewer.login`, else `pr-author` when it equals the PR's `author.login`, else `bot` when `author.__typename == "Bot"`, else `reviewer`. When the viewer is the PR author, `viewer` wins and also states the author's position. `/fix-pr-review` replies carry `viewer`; section 1 of `references/thread-dispositions.md` counts them as the author's position only when the viewer is the PR author.
