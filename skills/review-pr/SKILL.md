@@ -1,11 +1,11 @@
 ---
 name: review-pr
-description: Review a GitHub PR, then automatically request changes for any findings or approve a clean review. Use on a PR URL when the ask is to produce and submit findings; when findings already exist and the ask is to act on them, use /fix-pr-review. Batch mode covers 2+ PRs or "review all open PRs". For local uncommitted changes, use /parallel-review.
+description: Review a GitHub PR, then automatically request changes for any Moderate-or-above finding or approve a review with only Minor notes or none. Use on a PR URL when the ask is to produce and submit findings; when findings already exist and the ask is to act on them, use /fix-pr-review. Batch mode covers 2+ PRs or "review all open PRs". For local uncommitted changes, use /parallel-review.
 ---
 
 # /review-pr: Deep GitHub PR Review
 
-Reviews a remote GitHub PR from its URL, drops noise (style nitpicks, hallucinated references, duplicates, generic advice), and submits the review to GitHub. Another author's PR gets `REQUEST_CHANGES` or `APPROVE`; a self-review gets `COMMENT` because GitHub forbids authors from approving their own PRs.
+Reviews a remote GitHub PR from its URL, drops noise (style nitpicks, hallucinated references, duplicates, generic advice, defects no real caller, user, or data can reach), and submits the review to GitHub. Another author's PR gets `REQUEST_CHANGES` or `APPROVE`; a self-review gets `COMMENT` because GitHub forbids authors from approving their own PRs.
 
 **Cascade** means a fix shipped for round N's finding becomes round N+1's finding. It has two causes: the suggested fix carries its own defect, or the fix lands on the cited site and misses identical sibling sites. Every finding that proposes a code change therefore carries one field per cause, `Inverse risk:` and a `Class-sites:` count. Phase 3 measures the result as `cascade_share` at step 7.5, step 8's verdict reads it to say whether the PR is converging, and Phase 4 prints it.
 
@@ -28,7 +28,7 @@ Main or a subagent loads each file only on the branch that reaches it. Loader an
 - `references/finding-output-format.md`: the per-finding field block, the `class_completeness:` audit shape, and the run-level closing block. The one copy of the finding shape. Loaded by Subagent 1, Subagent 3, Subagent 4 and V3 before they write any finding.
 - `references/schema-design-checks.md`: Q7 (overlap), Q8 (1:1 consolidation), Q9 (cross-table FK) checks. Loaded by Subagent 1 when `INCLUDE_SCHEMA_CHECKS = true`, and by V3 when the gap check covers Q7-Q9.
 - `references/verification-subagents.md`: V1/V2/V3 dispatch conditions + the exact prompt each is given. Loaded by main in Phase 3 at the first of steps 4.55 / 4.9 / 6 that fires.
-- `references/false-positive-rules.md`: the four-rule YAML table (`wrapped-coercion`, `intent-alignment`, `library-behavior-citation`, `default-fallback`) each surviving finding is run through. Loaded by main at Phase 3 step 4.6 when any finding survives step 4.5.
+- `references/false-positive-rules.md`: the five-rule YAML table (`wrapped-coercion`, `intent-alignment`, `library-behavior-citation`, `default-fallback`, `unreachable-trigger`) each surviving finding is run through. Loaded by main at Phase 3 step 4.6 when any finding survives step 4.5.
 - `references/finding-state-schema.md`: both persistence files: `.claude/review-state/<pr>.json` (schema, finding-ID strategy, state machine, Phase 1 read path) and the run-over-run cache (schema + the three replay branches). Loaded by main in Phase 1 before the review-state read and the cache check, and held through Phase 3. The Phase 4 write-back and sweep live in `${CLAUDE_SKILL_DIR}/references/finding-state-phase4.md`, loaded in Phase 4 after posting, plus on Phase 1 startup when the state directory is non-empty.
 - `references/github-posting.md`: fresh-review REST/GraphQL posting flow: rendering every body with `scripts/render_review.py`, Phases A through C, and the write-back. Loaded by main in Phase 4 for every completed review. Re-runs with a prior review or cache entry also load `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md` (Steps 0, 0b, 0c, 4-rolling, 5-replies, 8d, 8f); a posting failure also loads `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md` (Step 7).
 - `references/phase1-timeline-state.md`: prior-review thread query plus shaping, the review-state read plus round seeding, and the run-over-run cache branches. Loaded by main in Phase 1 at the timeline, state, and cache steps.
@@ -399,11 +399,11 @@ Mark every surviving finding `Origin: introduced` or `Origin: pre-existing` by b
 
 ### 4.6. Apply false-positive rules table
 
-A unified iterator over a rules table. Each rule has: `id`, `trigger` (regex matched against `Issue` or `Why`), `evidence_check` (a callable that returns `evidence_present | evidence_absent | inapplicable`), `action` (`drop` / `downgrade-1` / `downgrade-1-and-note`).
+A unified iterator over a rules table. Each rule has: `id`, `trigger` (regex matched against `Issue` or `Why`, or a condition on severity and `Trigger path`), `evidence_check` (a callable that returns `evidence_present | evidence_absent | inapplicable`), `action` (`drop` / `downgrade-1` / `downgrade-1-and-note` / `drop-or-downgrade-to-minor`).
 
 Apply each rule in order. Log each fire to Filtered Out with the rule `id` + reason.
 
-The rules themselves, the four-rule YAML table with every `trigger` regex and `evidence_check` body, live in `references/false-positive-rules.md`. Load it here whenever at least one finding survives step 4.5; skip it when the finding list is empty.
+The rules themselves, the five-rule YAML table with every `trigger` regex and `evidence_check` body, live in `references/false-positive-rules.md`. Load it here whenever at least one finding survives step 4.5; skip it when the finding list is empty.
 
 ### 4.9. Proactive regression sweep (runs before prior-state suppression, 4.95)
 
@@ -420,7 +420,7 @@ Skip entirely when `CURRENT_ROUND == 1`. There is no earlier fix to attribute to
 
 ### 5. Confidence-based drop
 
-Drop all `Confidence: low` findings at Moderate or Minor. Log as `low-confidence filler`. **Keep** low-confidence Critical/Serious. Humans want risky-but-uncertain flags.
+Drop all `Confidence: low` findings at Moderate or Minor. Log as `low-confidence filler`. **Keep** low-confidence Critical/Serious. Humans want risky-but-uncertain flags. Grade by the severity a finding had before step 4.6: a Critical or Serious that `unreachable-trigger` downgraded stays as a non-blocking Minor.
 
 ### 5.5. Apply project-level suppressions
 
@@ -449,12 +449,13 @@ carry an empty `Class-sites`, an empty `Inverse risk`, no `Origin`, and no `caus
 routed back. Route every finding this step adds back through:
 
 1. **3**: drop already-known, including answered threads.
-2. **4.55**: class-completeness sweep, so `Class-sites: <A>/<N>` is non-empty. Where V1
+2. **4.6**: false-positive rules, so `unreachable-trigger` grades these findings like every other. Load `${CLAUDE_SKILL_DIR}/references/false-positive-rules.md` here if step 4.6 skipped it.
+3. **4.55**: class-completeness sweep, so `Class-sites: <A>/<N>` is non-empty. Where V1
    has already returned, run the sweep inline in main rather than dispatching a second V1;
    the 4-subagent cap still holds.
-3. **4.56**: inverse-risk derivation, so every `Suggested fix:` carries an `Inverse risk:`.
-4. **4.57**: origin attribution, so `Origin` is `introduced` or `pre-existing`.
-5. **4.96**: lineage attribution, so `caused_by` is set or explicitly null.
+4. **4.56**: inverse-risk derivation, so every `Suggested fix:` carries an `Inverse risk:`.
+5. **4.57**: origin attribution, so `Origin` is `introduced` or `pre-existing`.
+6. **4.96**: lineage attribution, so `caused_by` is set or explicitly null.
 
 `Inverse risk` and `Class-sites` are mandatory on any finding proposing a code change no
 matter which step raised it; a gap-check finding that skips these writes nulls straight
@@ -493,9 +494,11 @@ Count only `Origin: introduced` findings here. Pre-existing findings still post,
 
 Open blockers here are `OPEN_BLOCKERS` minus every thread with an `accepted` `DISPUTE_REPLIES` entry: this run withdraws those findings and Phase 4 resolves their threads.
 
-- One or more surviving introduced findings → `request-changes`
-- No surviving introduced findings AND no open blockers → `approve`
-- No surviving introduced findings BUT one or more open blockers (as counted above) → `request-changes` on the blocked-by-open-threads path. Dedupe was right to drop the re-reported findings, so no new threads go up. The review posts body-only with the event, and its body lists every blocker as `path:line` (`path` alone for file-level threads with no line), author, and one-line issue. A self-review posts the same body with `COMMENT`, keeping the semantic `request-changes` verdict in the body and terminal output. Pre-existing findings on this path go in that body under `### Pre-existing` without threads, and Phase 4 still tracks each in its own issue. Thread coverage prints `0/<P>`, where `<P>` is that pre-existing count, with the reason pointing at the blocking-threads list.
+A finding blocks when it is `Origin: introduced` and Moderate or above. Minor findings never block: they still post as threads, and the body lists them as non-blocking.
+
+- One or more surviving blocking findings → `request-changes`
+- No surviving blocking findings AND no open blockers → `approve`, Minor findings included. A self-review posts it with `COMMENT`, and the body keeps the `✅ approve` verdict line that rerun Step 0b reads as the approved marker.
+- No surviving blocking findings BUT one or more open blockers (as counted above) → `request-changes` on the blocked-by-open-threads path. Dedupe was right to drop the re-reported findings, so no new threads go up. The review posts body-only with the event, and its body lists every blocker as `path:line` (`path` alone for file-level threads with no line), author, and one-line issue. A self-review posts the same body with `COMMENT`, keeping the semantic `request-changes` verdict in the body and terminal output. Pre-existing findings on this path go in that body under `### Pre-existing` without threads, and Phase 4 still tracks each in its own issue. Minor introduced findings on this path also go in the body without threads, under a lead that names them non-blocking. Thread coverage prints `0/<P>`, where `<P>` is the pre-existing count plus the introduced Minor count, with the reason pointing at the blocking-threads list.
 
 At any round, if `cascade_share > 0.5`, prepend to the verdict reason:
 
@@ -506,7 +509,7 @@ At any round, if `cascade_share > 0.5`, prepend to the verdict reason:
 
 A binary assessment:
 
-- **No**: one or more introduced findings survived the critic pass, OR one or more open blockers exist as step 8 counts them, OR Q1 identified an intent gap
+- **No**: one or more blocking findings (introduced, Moderate or above) survived the critic pass, OR one or more open blockers exist as step 8 counts them, OR Q1 identified an intent gap that survives as a blocking finding
 - **Yes**: otherwise
 
 Write a one-sentence approval reason grounded in the most important finding or the absence of findings. Composed text carries no em or en dash. Text quoted from the issue or the diff stays as you found it.
@@ -624,8 +627,8 @@ Total:   <s>
 
 An explicit `/review-pr <PR URL>` invocation is fresh authorization to submit the complete review to that exact PR. The authorization remains valid only while the target PR, head SHA, semantic verdict, GitHub event, and frozen payload match the later mutation card. Apply `preflight-mutations` and block on any non-ready verdict; do not bypass it or ask the user to select findings, confirm posting, keep the review local, edit the body, or choose a next action.
 
-- When `IS_SELF_REVIEW=false`, submit every surviving finding as an individual review comment with `REQUEST_CHANGES`; submit a clean review with no open blockers with `APPROVE` and no review comments; submit a clean review with open blockers on the blocked-by-open-threads path (Phase 3 step 8). A review whose only surviving findings are pre-existing counts as clean, and its `APPROVE` carries those findings as threads.
-- When `IS_SELF_REVIEW=true`, submit the same complete finding set or clean summary with `COMMENT`. Keep the semantic verdict in the body and terminal output.
+- When `IS_SELF_REVIEW=false`, submit every surviving finding as an individual review comment. The event follows the step 8 verdict: `REQUEST_CHANGES` when a blocking finding survives, `APPROVE` when none does and no blocker is open, and the blocked-by-open-threads path (Phase 3 step 8) when none does but a blocker is open. A review whose surviving findings are all Minor or pre-existing gets `APPROVE` and carries those findings as threads, with the body marking them non-blocking.
+- When `IS_SELF_REVIEW=true`, submit the same complete finding set or clean summary with `COMMENT`. Keep the semantic verdict in the body and terminal output, so a Minor-only self-review still reads `✅ approve`.
 - Preserve every item in `Filtered out` as terminal-only audit output. Filtered items never enter the GitHub payload.
 - Every surviving finding ships as a review thread, or the Thread coverage line states plainly that it did not ship and why. The terminal report is never pasted as an issue comment.
 

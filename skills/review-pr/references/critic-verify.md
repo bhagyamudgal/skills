@@ -38,12 +38,13 @@ Verify every finding against the stashed diff regardless of size or severity, in
 
 ### 3. Drop already-known
 
-A match is the same file and the same issue as the prior thread's first comment, and the line may have shifted. Check the marker branch first, then the answered branch:
+A match is the same file and the same issue as the prior thread's first comment, and the line may have shifted. Check the marker branches first, then the answered branch:
 
 1. A match whose prior thread's first comment carries `<!-- review-pr:origin=pre-existing -->`: HOLD it rather than drop it, even though the `/review-pr` reply on that thread reads as answered. Step 4.57 decides it once the finding has an origin, because a PR commit may have rewritten that old line.
-2. The matched thread is answered, as defined in `phase1-timeline-state.md`: keep a `Prior-finding-correction` only if it quotes the reply claim it refutes, names new evidence, and links the thread, and mark it `answered-correction`. When that thread has a `DISPUTE_REPLIES` entry, note the pairing. Once step 7 has ranked the final set, set that entry's `kind` to `correction`, drop `reason`, and add `quote` (the refuted claim, one line) and `evidence` (the new evidence with its file:line, one line), but only if the correction survived every later step. A correction dropped later leaves the entry `accepted`. Otherwise DROP, log `answered in thread <thread_id>: <author_rationale>`; Phase 4 step 2 reads this log.
-3. A `Prior-finding-correction` whose matched thread holds a reply `ANSWERED_COMMENTS` records as `correction`, with no newer human reply that takes a position on the finding (`phase1-timeline-state.md` skips one that only thanks or acknowledges): DROP, log `correction already delivered in thread <thread_id>`. The finding stays open on that thread.
-4. Any other match NOT marked `Prior-finding-correction`: DROP, log `already reported in prior review`.
+2. A match whose prior thread's first comment carries `<!-- review-pr:blocking=false -->`, when the new finding is Moderate or above, that thread is not answered, and no other matched thread lacks the marker: KEEP it as a `Prior-finding-correction` that names what changed, such as a new caller. That thread stays out of `OPEN_BLOCKERS`, so a drop here would let a now-reachable defect pass. If a later step lowers it to Minor, DROP it as `already reported in prior review`. An answered marked thread goes to item 3, where the change counts as new evidence; a match that also hits an unmarked thread goes to item 5.
+3. The matched thread is answered, as defined in `phase1-timeline-state.md`: keep a `Prior-finding-correction` only if it quotes the reply claim it refutes, names new evidence, and links the thread, and mark it `answered-correction`. When that thread has a `DISPUTE_REPLIES` entry, note the pairing. Once step 7 has ranked the final set, set that entry's `kind` to `correction`, drop `reason`, and add `quote` (the refuted claim, one line) and `evidence` (the new evidence with its file:line, one line), but only if the correction survived every later step. A correction dropped later leaves the entry `accepted`. Otherwise DROP, log `answered in thread <thread_id>: <author_rationale>`; Phase 4 step 2 reads this log.
+4. A `Prior-finding-correction` whose matched thread holds a reply `ANSWERED_COMMENTS` records as `correction`, with no newer human reply that takes a position on the finding (`phase1-timeline-state.md` skips one that only thanks or acknowledges): DROP, log `correction already delivered in thread <thread_id>`. The finding stays open on that thread.
+5. Any other match NOT marked `Prior-finding-correction`: DROP, log `already reported in prior review`.
 
 ### 4. Challenge with the 3-prong test
 
@@ -83,7 +84,7 @@ Three outcomes:
 
 2. **Field present with sentinel `N/A (no new definitions in diff)`**: verify `new_definitions_count == 0`. If holds, audit is valid. If not, treat as shallow per outcome 3.
 
-3. **Field present with entries**: count entries. If `searches_count < new_definitions_count`, drop "Q6 No issues" claims AND add a Moderate finding "Reusability check was shallow (<S> searches for <N> new definitions). Manual scan recommended before merging."
+3. **Field present with entries**: count entries. If `searches_count < new_definitions_count`, drop "Q6 No issues" claims AND add a Minor finding "Reusability check was shallow (<S> searches for <N> new definitions). Manual scan recommended before merging." with `Trigger path: n/a, no runtime claim`. It names a review gap, not a defect, so it never blocks.
 
    Additionally: for each entry where `N > 0` but `verified:` is missing or says `no`, mark the corresponding Q6a claim (if any) as low-confidence and log `search returned hits but reviewer did not verify semantic match`.
 

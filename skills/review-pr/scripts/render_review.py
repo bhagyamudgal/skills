@@ -22,9 +22,10 @@ import review_state
 SEVERITIES = ["Critical", "Serious", "Moderate", "Minor"]
 SEVERITY_EMOJI = {"Critical": "🔴", "Serious": "🟠", "Moderate": "🟡", "Minor": "🔵"}
 SEVERITY_PREFIX = {"Critical": "C", "Serious": "S", "Moderate": "M", "Minor": "m"}
+BLOCKING_SEVERITIES = ["Critical", "Serious", "Moderate"]
 VERDICT_EMOJI = {"approve": "✅", "request-changes": "❌"}
 ORIGINS = ["introduced", "pre-existing"]
-FINDING_REQUIRED = ["finding_id", "severity", "category", "issue", "explanation", "why", "fix", "inverse_risk", "class_sites"]
+FINDING_REQUIRED = ["finding_id", "severity", "category", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
 RESOLVED_REQUIRED = ["label", "location", "issue", "round", "commit"]
 BLOCKER_REQUIRED = ["path", "author", "issue"]
 REPLY_TEXT_REQUIRED = {"accepted": ["location", "reason"], "correction": ["location", "quote", "evidence"], "needs-pointer": ["location"]}
@@ -35,6 +36,8 @@ MARKER_PREFIX = "review-pr:"
 GITHUB_BODY_LIMIT = 65536
 DETAILS_IN_COMMENTS = "*Details in review comments below.*"
 DETAILS_BELOW = "*Details below.*"
+NON_BLOCKING_NOTE = "Every new finding is Minor and non-blocking. None of them holds this PR."
+NON_BLOCKING_MARKER = "<!-- review-pr:blocking=false -->"
 NEEDS_POINTER_TEXT = "I'm keeping this finding open. Your reply doesn't name a test, doc, issue, or file:line I can check against the code. Reply with one, as a new comment rather than an edit, and the next review run re-checks the finding."
 
 EXAMPLE = {
@@ -52,6 +55,7 @@ EXAMPLE = {
             "issue": "A blank country cell falls back to a hardcoded country.",
             "explanation": "The fallback runs before the account country lookup, so the account default never applies.",
             "why": "Clients outside that country get a wrong delivery address.",
+            "trigger_path": "A client uploads a workbook with a blank country cell, `import.ts:18` passes the row to `resolveCountry`, and the order ships to the fallback country.",
             "fix": "Move the account country lookup ahead of the fallback.",
             "inverse_risk": "none, pure reorder",
             "class_sites": "1/3",
@@ -165,7 +169,7 @@ def text_fields(review):
     yield "summary", review.get("summary")
     yield "senior_approval.reason", approval.get("reason")
     for index, finding in enumerate(review.get("findings") or []):
-        for field in ["category", "issue", "explanation", "why", "fix", "inverse_risk", "class_sites", "blame"]:
+        for field in ["category", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites", "blame"]:
             yield f"findings[{index}].{field}", finding.get(field)
     for index, blocker in enumerate(review.get("blockers") or []):
         for field in ["author", "issue"]:
@@ -194,6 +198,10 @@ def is_line(value):
 
 def is_introduced(finding):
     return finding.get("origin", "introduced") == "introduced"
+
+
+def is_blocking(finding):
+    return is_introduced(finding) and finding.get("severity") in BLOCKING_SEVERITIES
 
 
 def finding_problems(index, finding):
@@ -282,21 +290,21 @@ def answered_problems(review):
 
 def verdict_problems(review):
     findings = review.get("findings") or []
-    introduced = any(is_introduced(finding) for finding in findings)
+    has_blocking = any(is_blocking(finding) for finding in findings)
     blockers = review.get("blockers") or []
     verdict = review.get("verdict")
     approved = (review.get("senior_approval") or {}).get("approved")
     problems = []
-    if introduced and verdict != "request-changes":
-        problems.append("verdict must be request-changes while any introduced finding survives")
-    if blockers and introduced:
-        problems.append("blockers apply only when no introduced finding survives")
+    if has_blocking and verdict != "request-changes":
+        problems.append("verdict must be request-changes while any Moderate or higher introduced finding survives")
+    if blockers and has_blocking:
+        problems.append("blockers apply only when no Moderate or higher introduced finding survives")
     if blockers and verdict != "request-changes":
         problems.append("verdict must be request-changes while blockers are listed")
-    if not introduced and not blockers and verdict != "approve":
-        problems.append("verdict must be approve when no introduced finding or blocker remains")
-    if approved is True and (introduced or blockers):
-        problems.append("senior_approval.approved must be false while a finding or blocker remains")
+    if not has_blocking and not blockers and verdict != "approve":
+        problems.append("verdict must be approve when no Moderate or higher introduced finding or blocker remains")
+    if approved is True and (has_blocking or blockers):
+        problems.append("senior_approval.approved must be false while a Moderate or higher finding or a blocker remains")
     return problems
 
 
@@ -397,19 +405,26 @@ def finding_table(findings):
 
 def comment_body(finding):
     header = f"{SEVERITY_EMOJI[finding['severity']]} **{finding['severity']}** · {finding['category']}"
-    parts = [header + ("" if is_introduced(finding) else " · Pre-existing")]
+    if not is_introduced(finding):
+        header += " · Pre-existing"
+    elif not is_blocking(finding):
+        header += " · Non-blocking"
+    parts = [header]
     if not is_introduced(finding):
         parts.append(f"This line predates the PR (blame {finding['blame']}), so it does not block this review. It gets its own issue.")
     parts.extend([
         f"**{finding['issue']}**",
         finding["explanation"],
         f"**Why it matters**: {finding['why']}",
+        f"**Trigger path**: {finding['trigger_path']}",
         f"**Suggested fix**: {finding['fix']}",
         f"**Inverse risk**: {finding['inverse_risk']}",
         f"**Class-sites**: {finding['class_sites']}",
     ])
     if not is_introduced(finding):
         parts.append("<!-- review-pr:origin=pre-existing -->")
+    elif not is_blocking(finding):
+        parts.append(NON_BLOCKING_MARKER)
     return "\n\n".join(parts)
 
 
@@ -424,11 +439,14 @@ def findings_section(review, routed, details_line):
     pre_existing = [finding for finding, _ in routed if not is_introduced(finding)]
     blockers = review.get("blockers") or []
     sections = ["### Findings"]
+    if blockers:
+        lead = "No new blocking findings." if introduced else "No new findings."
+        sections.append(f"{lead} These open threads still block this PR:\n\n" + blocker_table(blockers))
     if introduced:
+        if not any(is_blocking(finding) for finding in introduced):
+            sections.append(NON_BLOCKING_NOTE)
         sections.append(finding_table(introduced))
-    elif blockers:
-        sections.append("No new findings. These open threads still block this PR:\n\n" + blocker_table(blockers))
-    else:
+    elif not blockers:
         sections.append("No findings.")
     if pre_existing:
         sections.append("### Pre-existing\n\n" + finding_table(pre_existing))
