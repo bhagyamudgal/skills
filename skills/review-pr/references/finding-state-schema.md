@@ -215,7 +215,7 @@ The subagent prompt MUST emit `rule_class` for every finding. Use a slug from th
 ### Edge cases
 
 - **Cited line is a top-level statement** (no enclosing function): use `enclosing_symbol = "<module>"`.
-- **Subagent fails to emit `rule_class`**: critic-pass synthesizes one from the `Issue:` first 3 keywords (lowercased, space-joined, stripped of stopwords). Log a warning so the prompt can be tuned.
+- **Subagent fails to emit `rule_class`**: critic-pass synthesizes one from the `Issue:` words: lowercase them, remove stop-words, strip every character outside `[a-z0-9]`, drop words left empty, then hyphen-join the first 3; use `unclassified` when no word remains. Log a warning so the prompt can be tuned.
 - **Same logical issue in two different functions**: distinct IDs (different `enclosing_symbol`), correctly treated as separate findings for reporting and suppression. Fixing one doesn't auto-resolve the other. They are not fully independent, though: the class sweep puts both sites in the `class_sites` list of whichever finding cited the class first, so that finding cannot reach `resolved` until the sibling site is handled too. Distinct IDs, shared resolution gate.
 
 ---

@@ -42,7 +42,14 @@ at the deletion point, or report it file-level when the whole file was deleted.
 Every finding cites the changed line that introduces or exposes it, names who can exploit
 it (an anonymous user, any logged-in user, a user of another tenant), and states the data
 or action they gain. A finding that names no attacker and no gain is not a finding; drop
-it. Start cross-tenant-leak and auth-bypass at Critical when a logged-in user of another
+it.
+
+Before filing a missing ownership, account, or role check, read the route's auth
+decorators and guards (such as `@Authorize`, context guards, middleware) and every
+service-layer query on that path. Cite each one in the `Trigger path` as file:line. When a
+guard or query already enforces the boundary the finding claims is crossed, drop the
+finding; a role check alone does not answer a cross-account claim. A lookup keyed by id alone is not proof: show the request an attacker sends, the
+guard it passes, and the query that returns another account's row. Start cross-tenant-leak and auth-bypass at Critical when a logged-in user of another
 tenant or an anonymous user can exploit them, and at Serious when only a user of the same
 tenant can. Category is always Security.
 

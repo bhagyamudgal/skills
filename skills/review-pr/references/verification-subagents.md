@@ -39,6 +39,7 @@ your sweep already found:
     opposing_test: <test file:line and name that asserts the opposite behavior, or "none found">
     yield_point: <file:line of the await between check and act, or "none" (race claims only)>
     writers: <file:line of each writer of the data, or "none" (existing-data claims only)>
+    access_scope: <file:line of each auth decorator, guard, or service query that scopes the access to the caller's account or role, or "none" (access and Security claims only)>
 
 Do not judge severity. Do not suggest fixes. Report sites.
 ```

@@ -36,7 +36,7 @@ Main or a subagent loads each file only on the branch that reaches it. Loader an
 - `references/critic-verify.md`: critic steps 1 through 4.57, dedupe through origin attribution. Loaded by main at Phase 3 step 1, kept through step 4.57, reloaded at step 6 for routed findings.
 - `references/critic-round2.md`: critic steps 4.9, 4.95 and 4.96, regression sweep plus suppression plus lineage. Loaded by main at Phase 3 step 4.9, only from round 2 on.
 
-Main never loads `finding-output-format.md`, `schema-design-checks.md`, or `q5-type-coercion.md`; the loaders named above do. V1 and V2 load no references: they report compact verdicts from finding text. The anti-slop rules live in `reviewer-prompt.md` alone, and no dispatch pastes a second copy into any prompt.
+Main never loads `schema-design-checks.md` or `q5-type-coercion.md`, and loads `finding-output-format.md` only for its "Severity scale" section at Phase 3 step 7; the loaders named above do the rest. V1 and V2 load no references: they report compact verdicts from finding text. The anti-slop rules live in `reviewer-prompt.md` alone, and no dispatch pastes a second copy into any prompt.
 
 ## Planning-doc grounding (optional pre-review context)
 
@@ -110,7 +110,7 @@ GitHub documents that [pull request authors cannot approve their own pull reques
 ```
 Goal: <one sentence from issue + PR description>
 Expected touches: <what files/areas should be changed>
-Out of scope: <anything the issue explicitly excludes, or "none">
+Out of scope: <anything the issue explicitly excludes, or "none"; a deferred piece whose absence breaks the merged PR, such as its migration, is not out of scope>
 Size: <additions>/<deletions> lines across <N> files
 Draft: <yes|no>
 ```
@@ -374,7 +374,7 @@ Check every reference against the stashed diff, per the reference. Post-image si
 
 ### 3. Drop already-known
 
-Drop anything Phase 1 already reported unless it carries `Category: Prior-finding-correction`, per the reference. A finding whose thread the author answered stays dropped even when the new commits left its code unchanged.
+Drop anything Phase 1 already reported unless it carries `Category: Prior-finding-correction`, per the reference. A match is the same file plus the same finding id, or the same rule class and described defect, or for an unmarked thread the same defect on the same symbol, at any line, against every `/review-pr` thread on the PR, same-commit reruns included; no second thread opens while a matched thread is open, other than a pre-existing one that step 4.57 turns introduced. A finding whose thread the author answered stays dropped even when the new commits left its code unchanged.
 
 ### 4. Challenge with the 3-prong test
 
@@ -394,7 +394,7 @@ Derive or vet the `Inverse risk:` on every `Suggested fix:`, per the reference. 
 
 ### 4.57. Attribute origin
 
-Mark every surviving finding `Origin: introduced` or `Origin: pre-existing` by blaming its cited line against the pinned base, per the reference. Runs every round, round 1 included. Only `introduced` findings decide the verdict. A `pre-existing` finding still posts as a thread, then Phase 4 tracks it in its own issue so it never blocks this PR.
+Mark every surviving finding `Origin: introduced` or `Origin: pre-existing` by blaming its cited line against the pinned base, per the reference. Blame alone is not enough: before marking a finding `introduced`, search the pinned base for the same logic, since code the PR moved, renamed, or re-indented blames to the PR but is `pre-existing` when it behaves the same on base. Runs every round, round 1 included. Only `introduced` findings decide the verdict. A `pre-existing` finding still posts as a thread, then Phase 4 tracks it in its own issue so it never blocks this PR.
 
 
 ### 4.6. Apply false-positive rules table
@@ -449,19 +449,22 @@ carry an empty `Class-sites`, an empty `Inverse risk`, no `Origin`, and no `caus
 routed back. Route every finding this step adds back through:
 
 1. **3**: drop already-known, including answered threads.
-2. **4.6**: false-positive rules, so `unreachable-trigger` grades these findings like every other. Load `${CLAUDE_SKILL_DIR}/references/false-positive-rules.md` here if step 4.6 skipped it.
-3. **4.55**: class-completeness sweep, so `Class-sites: <A>/<N>` is non-empty. Where V1
+2. **4, 5, and 5.5**: the 3-prong test, the low-confidence drop, and project suppressions, so a gap-check finding faces the same noise filters as every other.
+3. **4.6**: false-positive rules, so `unreachable-trigger` grades these findings like every other. Load `${CLAUDE_SKILL_DIR}/references/false-positive-rules.md` here if step 4.6 skipped it.
+4. **4.55**: class-completeness sweep, so `Class-sites: <A>/<N>` is non-empty. Where V1
    has already returned, run the sweep inline in main rather than dispatching a second V1;
    the 4-subagent cap still holds.
-4. **4.56**: inverse-risk derivation, so every `Suggested fix:` carries an `Inverse risk:`.
-5. **4.57**: origin attribution, so `Origin` is `introduced` or `pre-existing`.
-6. **4.96**: lineage attribution, so `caused_by` is set or explicitly null.
+5. **4.56**: inverse-risk derivation, so every `Suggested fix:` carries an `Inverse risk:`.
+6. **4.57**: origin attribution, so `Origin` is `introduced` or `pre-existing`.
+7. **4.96**: lineage attribution, so `caused_by` is set or explicitly null.
 
 `Inverse risk` and `Class-sites` are mandatory on any finding proposing a code change no
 matter which step raised it; a gap-check finding that skips these writes nulls straight
 into the state file and blinds the next round's regression sweep.
 
-### 7. Rank by severity
+### 7. Grade, then rank by severity
+
+A reviewer's severity is a proposal, and the silent-failure hunter grades on its own scale: read its CRITICAL as Critical, HIGH as Serious, MEDIUM as Moderate, and LOW as Minor. Before ranking, read the "Severity scale" section of `${CLAUDE_SKILL_DIR}/references/finding-output-format.md` and check every finding at Moderate or above against its anchors. Lower a finding the anchors place lower, and log `regraded <from> to <to>: <anchor>` in Filtered out. Never raise a grade here. Fill any field the hunter left out, such as `Confidence` or `Class-sites`, from the evidence steps 4.55 and 4.6 gathered.
 
 Critical > Serious > Moderate > Minor.
 
@@ -492,7 +495,7 @@ Neither recomputes it.
 
 Count only `Origin: introduced` findings here. Pre-existing findings still post, but never set the verdict.
 
-Open blockers here are `OPEN_BLOCKERS` minus every thread with an `accepted` `DISPUTE_REPLIES` entry: this run withdraws those findings and Phase 4 resolves their threads.
+Open blockers here are `OPEN_BLOCKERS` minus every thread with an `accepted` `DISPUTE_REPLIES` entry and every thread that matches one: this run withdraws those findings and Phase 4 resolves their threads, duplicates included. Of `/review-pr`'s own threads, `OPEN_BLOCKERS` already counts only unresolved ones holding an introduced finding at Moderate or above, lists each finding once, and leaves out duplicates; another author's thread counts when a human opened it or a bot's own label grades it blocking (`phase1-timeline-state.md`, "Derive `OPEN_BLOCKERS`").
 
 A finding blocks when it is `Origin: introduced` and Moderate or above. Minor findings never block: they still post as threads, and the body lists them as non-blocking.
 

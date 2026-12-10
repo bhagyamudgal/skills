@@ -91,8 +91,8 @@ rules:
     evidence_check: |
       Skip with INAPPLICABLE when the finding is already Minor and its Trigger path already starts
       with "latent". "n/a, no runtime claim" is INAPPLICABLE only for a DRY, Reusability,
-      Unnecessary, or Architecture finding whose Issue names no runtime failure; on any other
-      finding treat that value as missing.
+      Unnecessary, Architecture, or Testing finding whose Issue names no runtime failure; on
+      any other finding treat that value as missing, which means run the search below.
       Enumerate the real callers of the cited symbol, or the real writers of the cited data.
       Reuse V1's trigger_check block from step 4.55 when V1 covered this finding; otherwise run
       the same caller and writer search inline in main. Never dispatch a new subagent for it.
@@ -107,12 +107,18 @@ rules:
           race inside one process, no await, yield point, or re-entrant synchronous callback between the check and the act
         - zero writers of the data a "fails on existing rows" claim needs, such as a table
           created in an unmerged migration
+        - an auth decorator, guard, or service query on every caller path that already enforces
+          the boundary the claim says is crossed (a role check alone does not answer a
+          cross-account claim), for a missing-ownership or cross-account claim (a lookup keyed by id alone does not count against this)
       If any item shows the trigger cannot happen → evidence_present_drop (DROP).
-      Else if the Trigger path is missing, latent, or cites no production call site, user
-      action, or writer that the search confirms → evidence_present (downgrade to Minor + note).
+      Else if the search confirms no production call site, user action, or writer reaching
+      the cited line, or no current writer that can create the data state the defect needs,
+      whatever the Trigger path said → evidence_present (downgrade to Minor +
+      note). A missing, "n/a", or latent Trigger path whose search does confirm a real path is
+      corrected to that path, not downgraded.
       Tests are not production callers of the code under test, so a path only a test reaches
       is latent. Two exceptions count as reachable: an exported symbol of a published package
-      (not a private workspace package), whose callers live outside the repo, and a defect in
+      (published to a registry, not a private workspace package), whose callers live outside the repo, and a defect in
       test or build tooling that breaks the suite or CI.
       Else (the search confirms a traced real path) → evidence_absent.
     action: drop-or-downgrade-to-minor   # DROP when impossible, Minor + note when merely unshown

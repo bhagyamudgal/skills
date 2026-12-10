@@ -232,11 +232,27 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual([(c["path"], c["line"], c["side"]) for c in render(example())["line_comments.json"]],
                          [(PATH, 42, "RIGHT")])
 
-    def test_line_outside_diff_becomes_file_level(self):
+    def test_line_outside_diff_goes_to_body(self):
         review = example()
         review["findings"] = [finding(line=7)]
         outputs = render(review)
-        self.assertEqual((outputs["line_comments.json"], [c["label"] for c in outputs["file_level.json"]]), ([], ["S1"]))
+        self.assertEqual((outputs["line_comments.json"], outputs["file_level.json"], outputs["ids.json"][0]["tier"]), ([], [], "body"))
+
+    def test_line_one_placeholder_on_context_line_goes_to_body(self):
+        diff = "--- a/f.ts\n+++ b/f.ts\n@@ -1,2 +1,3 @@\n keep\n+added\n tail\n"
+        review = example()
+        review["findings"] = [finding(file="f.ts", line=1)]
+        self.assertEqual(render_review.render(review, diff, META)["ids.json"][0]["tier"], "body")
+
+    def test_line_one_added_by_the_diff_gets_a_line_thread(self):
+        review = example()
+        review["findings"] = [finding(file="fresh.ts", line=1)]
+        self.assertEqual(render_review.render(review, MULTI_FILE_DIFF, META)["ids.json"][0]["tier"], "line")
+
+    def test_context_line_other_than_one_keeps_a_line_thread(self):
+        review = example()
+        review["findings"] = [finding(line=40)]
+        self.assertEqual(render(review)["ids.json"][0]["tier"], "line")
 
     def test_file_outside_the_diff_goes_to_body(self):
         review = example()
@@ -281,6 +297,20 @@ class CommentShapeTest(unittest.TestCase):
         body = render(example())["line_comments.json"][0]["body"]
         labels = ["**Why it matters**:", "**Trigger path**:", "**Suggested fix**:", "**Inverse risk**:", "**Class-sites**:"]
         self.assertEqual(sorted(labels, key=body.index), labels)
+
+    def test_comment_carries_the_finding_marker(self):
+        body = render(example())["line_comments.json"][0]["body"]
+        self.assertIn("<!-- review-pr:finding id=3f2a9c1d7e rule=hardcoded-fallback -->", body)
+
+    def test_missing_rule_class_is_rejected(self):
+        review = example()
+        review["findings"] = [finding(rule_class="")]
+        self.assertIn("findings[0].rule_class is required", render_review.validate(review))
+
+    def test_rule_class_must_be_a_slug(self):
+        review = example()
+        review["findings"] = [finding(rule_class="Hardcoded Fallback")]
+        self.assertIn("findings[0].rule_class must be the lowercase slug from finding-state-schema.md", render_review.validate(review))
 
     def test_comment_header_has_no_round_label(self):
         self.assertEqual(render(example())["line_comments.json"][0]["body"].splitlines()[0], "🟠 **Serious** · Intent")
@@ -497,7 +527,8 @@ class KeptCorrectionTest(unittest.TestCase):
         self.assertIn(f"| S1 | 🟠 | `{PATH}:42` |", render(kept_correction())["summary.md"])
 
     def test_kept_correction_is_not_reported_as_a_demotion(self):
-        self.assertEqual(render_review.demotions(render(kept_correction())), [])
+        review = kept_correction()
+        self.assertEqual(render_review.demotions(render(review), review), [])
 
     def test_monolithic_holds_the_kept_correction_detail(self):
         self.assertIn("**Why it matters**", render(kept_correction())["monolithic.md"])
@@ -764,7 +795,14 @@ class MainTest(unittest.TestCase):
         review = example()
         review["findings"] = [finding(line=7)]
         code, err, _ = self.run_main(review)
-        self.assertEqual((code, f"S1 {PATH}:7 is not on the diff's post-image side; posting it as file" in err), (0, True))
+        self.assertEqual((code, f"S1 {PATH}:7 falls outside every diff hunk on the post-image side (line 1 counts only when the diff adds it); re-anchor it or it posts in the body" in err), (0, True))
+
+    def test_blocked_path_prints_no_demotion_for_an_anchored_line(self):
+        review = example()
+        review.update(findings=[finding(severity="Minor")], verdict="request-changes",
+                      blockers=[render_review.ENTRY_SHAPES["blockers"]])
+        code, err, _ = self.run_main(review)
+        self.assertEqual((code, "falls outside every diff hunk" in err), (0, False))
 
     def test_oversized_comment_is_rejected(self):
         review = example()
