@@ -157,10 +157,17 @@ Then build `DISPUTE_REPLIES`, the answers Phase 4 lists in the review body and, 
 ### Run-over-run cache check
 
 ```bash
-CACHE_DIR="$HOME/.claude/skills/review-pr/cache"
+CACHE_DIR="$HOME/.claude/review-state/cache"
+LEGACY_CACHE_DIR="$HOME/.claude/skills/review-pr/cache"
+if [ ! -d "$CACHE_DIR" ] && [ -d "$LEGACY_CACHE_DIR" ]; then
+  mkdir -p "$CACHE_DIR"
+  find "$LEGACY_CACHE_DIR" -maxdepth 1 -name '*.json' -exec mv -n -- {} "$CACHE_DIR"/ \;
+fi
 mkdir -p "$CACHE_DIR"
 CACHE_FILE="$CACHE_DIR/<owner>_<repo>_<pr-number>.json"
 ```
+
+The cache lives outside the skill folder, because a skills sync reinstalls that folder and deletes anything inside it. The one-time move carries an older install's cache over.
 
 Use the `CURRENT_HEAD` pinned in Phase 1. Do not re-read it here: a fresh read can move past the stashed diff and select a cache branch for a different revision.
 

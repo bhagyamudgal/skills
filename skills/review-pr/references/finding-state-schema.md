@@ -13,7 +13,7 @@ This document defines both of `/review-pr`'s per-PR persistence files, the state
 | File | Holds | Written by |
 |---|---|---|
 | `.claude/review-state/<pr-number>.json` | Per-finding lifecycle: `active` / `resolved` / `dismissed` / `wontfix` / `regression`, plus the cascade fields | Phase 4 write-back: the only automated writer (see the writer caveat at the end of "Phase 4: write back" in `finding-state-phase4.md`) |
-| `$HOME/.claude/skills/review-pr/cache/<owner>_<repo>_<pr-number>.json` | Per-run and per-comment GitHub facts: last reviewed SHA, last posted review IDs, and `posted_comments` (for `resolveReviewThread` + dedup against re-posting) | End of Phase 4, independent of GitHub state |
+| `$HOME/.claude/review-state/cache/<owner>_<repo>_<pr-number>.json` | Per-run and per-comment GitHub facts: last reviewed SHA, last posted review IDs, and `posted_comments` (for `resolveReviewThread` + dedup against re-posting) | End of Phase 4, independent of GitHub state |
 
 `posted_comments` works alongside the state file: the cache holds per-comment GitHub IDs, the state file holds per-finding lifecycle. Both are necessary; neither is sufficient alone. The state file is the schema described first below; the cache follows under "Run-over-run cache".
 
