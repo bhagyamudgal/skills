@@ -314,10 +314,14 @@ def write_state(path, state, drops=()):
     if problems:
         raise StateError("\n".join(problems))
     with state_directory_lock(path):
-        problems = history_problems(path, state, drops)
-        if problems:
-            raise StateError("\n".join(problems))
-        replace_atomically(path, state)
+        write_locked(path, state, drops)
+
+
+def write_locked(path, state, drops):
+    problems = history_problems(path, state, drops)
+    if problems:
+        raise StateError("\n".join(problems))
+    replace_atomically(path, state)
 
 
 def has_identity(finding):
@@ -343,28 +347,41 @@ def merge_entries(kept, other):
     return merged
 
 
+def is_site_list(value):
+    return value is None or (isinstance(value, list) and all(
+        isinstance(site, dict) and isinstance(site.get("site"), str) and isinstance(site.get("handled"), bool) for site in value))
+
+
 def merge_by_computed_id(findings):
     merged = {}
     for finding in findings:
         computed = {**finding, "id": identity_id(finding)}
         kept = merged.get(computed["id"])
+        if kept is not None and not (is_site_list(finding.get("class_sites")) and is_site_list(kept.get("class_sites"))):
+            raise StateError(f"stored finding {finding.get('id')} collides with {computed['id']}, and one of them has class_sites "
+                             f"that is not a list of {{site, handled}} entries, so they cannot merge; {STOP_ADVICE}")
         merged[computed["id"]] = computed if kept is None else merge_entries(kept, computed)
     return list(merged.values())
 
 
 def migrate_ids(path, repo, pr):
-    if load_stored(path) is None:
-        return []
-    state = read_state(path, repo, pr)
-    findings = state["findings"]
-    malformed = [finding for finding in findings if not has_identity(finding)]
-    migrated = merge_by_computed_id([finding for finding in findings if has_identity(finding)])
-    old_ids = [str(finding.get("id")) for finding in findings if isinstance(finding, dict)]
-    if not malformed and [finding["id"] for finding in migrated] == old_ids:
-        return []
-    drops = sorted(set(old_ids) - {finding["id"] for finding in migrated})
-    write_state(path, {**state, "findings": migrated}, drops)
-    return drops
+    with state_directory_lock(path):
+        if load_stored(path) is None:
+            return []
+        state = {"pr": pr, "repo": repo, **read_state(path, repo, pr)}
+        findings = state["findings"]
+        malformed = [finding for finding in findings if not has_identity(finding)]
+        migrated = merge_by_computed_id([finding for finding in findings if has_identity(finding)])
+        old_ids = [str(finding.get("id")) for finding in findings if isinstance(finding, dict)]
+        if not malformed and [finding["id"] for finding in migrated] == old_ids:
+            return []
+        drops = sorted(set(old_ids) - {finding["id"] for finding in migrated})
+        new_state = {**state, "findings": migrated}
+        problems = state_problems(new_state)
+        if problems:
+            raise StateError("\n".join(problems))
+        write_locked(path, new_state, drops)
+        return drops
 
 
 def current_round(path, repo, pr):

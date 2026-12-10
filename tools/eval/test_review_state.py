@@ -441,6 +441,39 @@ class MigrateIdsTest(StateFileTest):
         self.store(state(findings=[finding(), {"id": "S1", "status": "active"}]))
         self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), (["S1"], 1))
 
+    def test_collision_with_malformed_class_sites_fails_closed(self):
+        self.store(state(findings=[finding(class_sites="src/upsert.ts::upsertBundle"), finding(id="a1b2c3d4e5", class_sites=[])]))
+        with self.assertRaisesRegex(review_state.StateError, "stored finding a1b2c3d4e5 collides with 20ee1869cb, and one of them has class_sites"):
+            review_state.migrate_ids(self.path, REPO, PR)
+        self.assertEqual(self.stored_findings()[0]["class_sites"], "src/upsert.ts::upsertBundle")
+
+    def test_state_without_pr_or_repo_takes_them_from_the_arguments(self):
+        stored = state(findings=[finding(id="a1b2c3d4e5")])
+        del stored["pr"], stored["repo"]
+        self.store(stored)
+        review_state.migrate_ids(self.path, REPO, PR)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["pr"], saved["repo"], saved["findings"][0]["id"]), (PR, REPO, "20ee1869cb"))
+
+    def test_state_naming_another_pr_is_still_refused(self):
+        self.store(state(pr=PR + 1, findings=[finding(id="a1b2c3d4e5")]))
+        with self.assertRaisesRegex(review_state.StateError, "belongs to"):
+            review_state.migrate_ids(self.path, REPO, PR)
+
+    def test_migration_reads_the_state_only_once_it_holds_the_lock(self):
+        self.store(state(findings=[finding(id="a1b2c3d4e5")]))
+        directory = os.open(self.path.parent, os.O_RDONLY)
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        outcome = []
+        migration = threading.Thread(target=lambda: outcome.append(review_state.migrate_ids(self.path, REPO, PR)), daemon=True)
+        migration.start()
+        migration.join(0.5)
+        was_waiting = migration.is_alive()
+        self.store(state(findings=[finding(id="a1b2c3d4e5"), finding(id="b2c3d4e5f6", file="src/pdf.ts")]))
+        os.close(directory)
+        migration.join(5)
+        self.assertEqual((was_waiting, outcome, len(self.stored_findings())), (True, [["a1b2c3d4e5", "b2c3d4e5f6"]], 2))
+
     def test_correct_state_is_left_untouched(self):
         self.store(state())
         before = self.path.read_text(encoding="utf-8")
