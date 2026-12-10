@@ -33,17 +33,19 @@ PRIOR_REVIEWS_JSON=$(printf '%s' "$PRIOR_REVIEW_PAGES" \
            else error("unexpected review pages") end') \
   || { echo "prior review pages unreadable; stop before choosing a posting branch" >&2; exit 1; }
 
-PRIOR_REVIEW_NODE_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "${VIEWER:?}" '
+VIEWER=$(gh api user -q .login) && [ -n "$VIEWER" ] \
+  || { echo "viewer lookup failed; stop before choosing a posting branch" >&2; exit 1; }
+PRIOR_REVIEW_NODE_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "$VIEWER" '
     [.data.repository.pullRequest.reviews.nodes[]
      | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .id // empty
   ')
-PRIOR_REVIEW_DB_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "${VIEWER:?}" '
+PRIOR_REVIEW_DB_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "$VIEWER" '
     [.data.repository.pullRequest.reviews.nodes[]
      | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .databaseId // empty
   ')
-PRIOR_REVIEW_STATE=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "${VIEWER:?}" '
+PRIOR_REVIEW_STATE=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "$VIEWER" '
     [.data.repository.pullRequest.reviews.nodes[]
      | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .state // empty
