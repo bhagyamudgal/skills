@@ -2,7 +2,7 @@
 """Number, read and write the /review-pr state file for one PR, and compute finding IDs.
 
 id prints the finding ID of one file, enclosing symbol and rule class, as finding-state-schema.md defines it.
-round prints CURRENT_ROUND, one past the highest round posted on the PR or recorded in the state file.
+round prints CURRENT_ROUND, one past the highest round the viewer posted on the PR or recorded in the state file.
 read prints the state as JSON, converting a legacy YAML state file on every read until write saves JSON.
 write validates a new state and, holding a lock on the state directory, replaces the file atomically, refusing to lower last_round, drop a stored finding or top-level block, or name another PR.
 Exits 2 with one line per problem on stderr, or 3 when a legacy YAML state file does not convert cleanly.
@@ -86,13 +86,24 @@ def run_command(arguments, failure):
         raise failure(f"{arguments[0]} could not run: {error.strerror or error}", False)
 
 
+def viewer_login():
+    completed = run_command(["gh", "api", "user", "--jq", ".login"],
+                            lambda reason, timed_out: StateError(f"{reason}, so the viewer whose rounds count cannot be read"))
+    login = completed.stdout.strip()
+    if completed.returncode != 0 or not login:
+        raise StateError(f"gh api user failed: {completed.stderr.strip() or 'no login returned'}")
+    return login
+
+
 def highest_posted_round(repo, pr):
+    viewer = viewer_login()
     completed = run_command(["gh", "pr", "view", str(pr), "--repo", repo, "--json", "reviews"],
                             lambda reason, timed_out: StateError(f"{reason}, so the rounds posted on {repo}#{pr} cannot be read"))
     if completed.returncode != 0:
         raise StateError(f"gh pr view {pr} --repo {repo} failed: {completed.stderr.strip()}")
     try:
-        bodies = [review.get("body") or "" for review in json.loads(completed.stdout)["reviews"]]
+        bodies = [review.get("body") or "" for review in json.loads(completed.stdout)["reviews"]
+                  if (review.get("author") or {}).get("login") == viewer]
         return max((int(found) for body in bodies for found in RUN_MARKER_ROUND.findall(body)), default=0)
     except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
         raise StateError(f"gh pr view {pr} --repo {repo} returned unreadable reviews: {error!r}")

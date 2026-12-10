@@ -11,7 +11,7 @@ Every review posted by `/review-pr` includes a hidden marker comment in the body
 <!-- review-pr:run sha=<head_sha_at_post_time> round=<round_number> -->
 ```
 
-Every posting run maps the semantic verdict first, per "Event mapping" in `${CLAUDE_SKILL_DIR}/references/github-posting.md`. Then query every page of prior tagged reviews; past 100 reviews, the newest sits on a later page:
+Every posting run maps the semantic verdict first, per "Event mapping" in `${CLAUDE_SKILL_DIR}/references/github-posting.md`. Then query every page of prior tagged reviews; past 100 reviews, the newest sits on a later page. Only the viewer's reviews count: another account running `/review-pr` on the same PR has its own reviews, cache, and state, and its review cannot be updated by this one:
 
 ```bash
 PRIOR_REVIEW_PAGES=$(gh api graphql --paginate --slurp -f query='
@@ -20,7 +20,7 @@ PRIOR_REVIEW_PAGES=$(gh api graphql --paginate --slurp -f query='
       pullRequest(number:$num) {
         reviews(first:100, after:$endCursor) {
           pageInfo { hasNextPage endCursor }
-          nodes { id databaseId state submittedAt body }
+          nodes { id databaseId state submittedAt body author { login } }
         }
       }
     }
@@ -33,19 +33,19 @@ PRIOR_REVIEWS_JSON=$(printf '%s' "$PRIOR_REVIEW_PAGES" \
            else error("unexpected review pages") end') \
   || { echo "prior review pages unreadable; stop before choosing a posting branch" >&2; exit 1; }
 
-PRIOR_REVIEW_NODE_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r '
+PRIOR_REVIEW_NODE_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "${VIEWER:?}" '
     [.data.repository.pullRequest.reviews.nodes[]
-     | select(.body | test("<!-- review-pr:run"))]
+     | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .id // empty
   ')
-PRIOR_REVIEW_DB_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r '
+PRIOR_REVIEW_DB_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "${VIEWER:?}" '
     [.data.repository.pullRequest.reviews.nodes[]
-     | select(.body | test("<!-- review-pr:run"))]
+     | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .databaseId // empty
   ')
-PRIOR_REVIEW_STATE=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r '
+PRIOR_REVIEW_STATE=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "${VIEWER:?}" '
     [.data.repository.pullRequest.reviews.nodes[]
-     | select(.body | test("<!-- review-pr:run"))]
+     | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .state // empty
   ')
 ```
@@ -148,8 +148,8 @@ UPDATE_RESP=$(jq -n \
       variables: {id: $id, body: $body}}' \
   | gh api graphql --input -)
 
-if echo "$UPDATE_RESP" | jq -e '.errors' >/dev/null \
-   || [ "$(echo "$UPDATE_RESP" | jq -r '.data.updatePullRequestReviewBody.pullRequestReview.id // empty')" = "" ]; then
+if printf '%s\n' "$UPDATE_RESP" | jq -e '.errors' >/dev/null \
+   || [ "$(printf '%s\n' "$UPDATE_RESP" | jq -r '.data.updatePullRequestReviewBody.pullRequestReview.id // empty')" = "" ]; then
   echo "updatePullRequestReviewBody returned an ambiguous result: $UPDATE_RESP" >&2
   ROLLING_RECONCILE_REQUIRED=true
 else

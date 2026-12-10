@@ -32,8 +32,11 @@ def state(**overrides):
             "last_round": 13, "findings": [finding()], **overrides}
 
 
-def gh_reviews(*bodies, returncode=0, stderr=""):
-    stdout = json.dumps({"reviews": [{"body": body} for body in bodies]})
+VIEWER = "me"
+
+
+def gh_reviews(*bodies, returncode=0, stderr="", author=VIEWER):
+    stdout = json.dumps({"reviews": [{"author": {"login": author}, "body": body} for body in bodies]})
     return subprocess.CompletedProcess(["gh"], returncode, stdout=stdout, stderr=stderr)
 
 
@@ -49,6 +52,19 @@ class StateFileTest(unittest.TestCase):
 
 
 class HighestPostedRoundTest(unittest.TestCase):
+    def setUp(self):
+        viewer = mock.patch.object(review_state, "viewer_login", return_value=VIEWER)
+        viewer.start()
+        self.addCleanup(viewer.stop)
+
+    def test_another_accounts_markers_do_not_count(self):
+        reviews = subprocess.CompletedProcess(["gh"], 0, stderr="", stdout=json.dumps({"reviews": [
+            {"author": {"login": "other-reviewer"}, "body": "<!-- review-pr:run sha=abc round=9 -->"},
+            {"author": {"login": VIEWER}, "body": "<!-- review-pr:run sha=def round=2 -->"},
+            {"author": None, "body": "<!-- review-pr:run sha=ghi round=7 -->"}]}))
+        with mock.patch.object(review_state.subprocess, "run", return_value=reviews):
+            self.assertEqual(review_state.highest_posted_round(REPO, PR), 2)
+
     def test_takes_the_highest_marker_across_every_review(self):
         reviews = gh_reviews("<!-- review-pr:run sha=abc round=13 -->", "<!-- review-pr:run sha=def round=1 -->", None, "LGTM")
         with mock.patch.object(review_state.subprocess, "run", return_value=reviews):
@@ -92,6 +108,18 @@ class HighestPostedRoundTest(unittest.TestCase):
     def test_marker_format_round_trips(self):
         marker = review_state.run_marker("a" * 40, 14)
         self.assertEqual(review_state.RUN_MARKER_ROUND.findall(marker), ["14"])
+
+
+class ViewerLoginTest(unittest.TestCase):
+    def test_viewer_login_reads_the_gh_user(self):
+        login = subprocess.CompletedProcess(["gh"], 0, stdout="me\n", stderr="")
+        with mock.patch.object(review_state.subprocess, "run", return_value=login) as run:
+            self.assertEqual((review_state.viewer_login(), run.call_args.args[0]), ("me", ["gh", "api", "user", "--jq", ".login"]))
+
+    def test_failed_viewer_lookup_raises_instead_of_counting_every_account(self):
+        with mock.patch.object(review_state.subprocess, "run", return_value=gh_reviews(returncode=1, stderr="HTTP 401")):
+            with self.assertRaisesRegex(review_state.StateError, "gh api user failed: HTTP 401"):
+                review_state.viewer_login()
 
 
 class CurrentRoundTest(StateFileTest):
