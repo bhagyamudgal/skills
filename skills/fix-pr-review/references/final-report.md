@@ -4,6 +4,15 @@ Loaded by main in Phase 8 only after every NEEDS-INPUT item has a non-pending st
 
 ---
 
+## Pending pre-merge actions (TOP, first, only if any PENDING-ACTION exists)
+
+```
+## Pending pre-merge actions (<count>)
+- <action>, owned by <owner>. Evidence: <evidence source>. Thread left open until it lands: <thread URL>
+```
+
+Render one line per PENDING-ACTION item. `<evidence source>` is the comment URL, the PR body, the guidelines heading, or the user answer its `evidence` cites. Append the item's forbidden-command note from `evidence` when it has one. None of them blocks approval.
+
 ## Failure section (TOP, only if any Phase 7 or Phase 8 GitHub op failed)
 
 If any applicable `gh_status[idx]` has `reply_ok == false` OR `resolve_ok == false`, print this section at the **top** of the report. Exclude entries whose reply and resolution states are both `not-applicable`, and FIX entries `skipped` with the reason `held until push`, which the main body's held line covers:
@@ -110,6 +119,13 @@ Convergence: converged. All <F> fixes class-complete, inverse risk absent, no ne
        Original (first 80 chars): "Consider maintaining consistent schema export ordering..."
   [D2] src/auth/util.ts:12: contradicts CLAUDE.md, "use type not interface"
        Original: "Consider using interface for User type..."
+
+## Settled (<count>)
+  [S1] <thread URL>: <reason>. Settled by <settled_by source>. Left open, no reply.
+  <k> replies not repeated because the newest comment was already ours.
+
+# Render one [S<n>] line per SETTLED item, and the last line only when any
+# item carries `never_repeat_skip`. Omit the section when both are empty.
 
 ## Deferred (<count>)
   [E1] src/legacy/parser.ts:210: streaming refactor out of scope for this PR

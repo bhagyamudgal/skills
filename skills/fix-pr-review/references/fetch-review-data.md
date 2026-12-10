@@ -34,15 +34,17 @@ gh api graphql \
   -f owner=<owner> -f repo=<repo> -F num=<num> [-f after=<cursor>] \
   -f query='
 query($owner:String!, $repo:String!, $num:Int!, $after:String) {
+  viewer { login }
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$num) {
-      title url baseRefName
+      title url baseRefName body author { login }
       reviewThreads(first:100, after:$after) {
         nodes {
           id isResolved isOutdated path line
-          comments(first:10) {
+          comments(first:20) {
+            pageInfo { hasNextPage endCursor }
             nodes {
-              databaseId author { login } body createdAt url
+              databaseId author { __typename login } body createdAt url
               pullRequestReview { id state body }
             }
           }
@@ -54,7 +56,26 @@ query($owner:String!, $repo:String!, $num:Int!, $after:String) {
 }'
 ```
 
-Accumulate across pages. Filter to `isResolved == false` after pagination completes.
+Accumulate across pages. Then, for every thread whose comments `pageInfo.hasNextPage` is true, fetch the remaining comment pages before normalising. A thread with an unfetched comment page is not triaged:
+
+```bash
+gh api graphql -f threadId=<thread id> -f after=<endCursor> -f query='
+query($threadId:ID!, $after:String) {
+  node(id:$threadId) {
+    ... on PullRequestReviewThread {
+      comments(first:100, after:$after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          databaseId author { __typename login } body createdAt url
+          pullRequestReview { id state body }
+        }
+      }
+    }
+  }
+}'
+```
+
+Filter to `isResolved == false` after every page completes. Resolved threads need no change.
 
 **Also** fetch the latest CodeRabbit review body and pull the Prompt for AI agents block. That block holds nitpicks that never show up as threads:
 
@@ -83,6 +104,17 @@ gh api "repos/<owner>/<repo>/pulls/comments/<comment_id>"
 
 Then run the paginated GraphQL `reviewThreads` query and match the comment's `databaseId` inside `reviewThreads.nodes[].comments.nodes[].databaseId`. Scope the rest of the flow to just that one thread.
 
+## PR conversation (every GitHub input)
+
+Thread dispositions count the PR body and PR conversation comments as evidence, so fetch the conversation once:
+
+```bash
+gh api "repos/<owner>/<repo>/issues/<num>/comments" --paginate \
+  -q '.[] | {author: .user.login, type: .user.type, createdAt: .created_at, body, url: .html_url}'
+```
+
+Build `PR_CONVERSATION = { body: <pullRequest.body>, url: <pullRequest.url>, comments: [...] }`, oldest first, each comment with `role` set as at the bottom of this file (`bot` when `type` is `Bot`). Phase 3 passes it to the triage prompt. Local-file input has none.
+
 ## Parse CodeRabbit body's AI prompt block when present
 
 If any fetched review's body contains `🤖 Prompt for all review comments with AI agents`, extract that section. It's a pre-formatted plain-text block with ALL findings in AI-consumable form, more reliable than HTML-unwrapping collapsibles. The block contains:
@@ -107,5 +139,11 @@ Comment {
   html_url:     <direct URL to the comment, or review body URL for nitpicks>
   can_resolve:  <true if thread_id exists>
   can_reply:    <true if thread_id exists>
+  opener_role:  <pr-author | viewer | bot | reviewer, for the first comment>
+  conversation: [                 # every comment after the opener, oldest first; [] for nitpicks and local
+    { author: <login>, role: <pr-author | viewer | bot | reviewer>, createdAt: <ISO>, body: <full text>, url: <comment URL> }
+  ]
 }
 ```
+
+Set `role` from the comment author: `viewer` when it equals `viewer.login`, else `pr-author` when it equals the PR's `author.login`, else `bot` when `author.__typename == "Bot"`, else `reviewer`. When the viewer is the PR author, `viewer` wins and also states the author's position. `/fix-pr-review` replies carry `viewer`, and section 1 of `references/thread-dispositions.md` counts them as the author's position.
