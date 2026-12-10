@@ -312,7 +312,7 @@ On the blocked-by-open-threads path the finding has no thread: file the issue an
 
 ### 8e. Update `.claude/review-state/<pr>.json`
 
-Steps 8d, 8f and 8g live in `github-posting-rerun.md`. 8d runs on re-runs only. 8f resolves accepted dispute threads and runs whenever `replies.json` is non-empty, after this step. 8g resolves the outdated threads Step 5-superseded answered.
+Steps 8d, 8f and 8g live in `github-posting-rerun.md`. 8d runs on re-runs only. 8f resolves accepted dispute threads and runs whenever `replies.json` is non-empty, after this step. 8g resolves the outdated threads Step 5-superseded answered, plus any an earlier run superseded but failed to resolve, and runs on every re-run.
 
 `references/finding-state-phase4.md` is the single source of truth for what Phase 4 writes: the full entry shape, which fields are required, and every status transition. Follow its "Phase 4: write back" section; do NOT reconstruct the entry shape from this file. An entry written without `file`, `enclosing_symbol`, and `rule_class` breaks the next round's ID computation, and one written without the cascade fields silently disables the next round's regression sweep.
 
