@@ -25,7 +25,7 @@ SEVERITY_PREFIX = {"Critical": "C", "Serious": "S", "Moderate": "M", "Minor": "m
 BLOCKING_SEVERITIES = ["Critical", "Serious", "Moderate"]
 VERDICT_EMOJI = {"approve": "✅", "request-changes": "❌"}
 ORIGINS = ["introduced", "pre-existing"]
-FINDING_REQUIRED = ["finding_id", "severity", "category", "rule_class", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
+FINDING_REQUIRED = ["enclosing_symbol", "severity", "category", "rule_class", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
 RESOLVED_REQUIRED = ["label", "location", "issue", "round", "commit"]
 BLOCKER_REQUIRED = ["path", "author", "issue"]
 REPLY_TEXT_REQUIRED = {"accepted": ["location", "reason"], "correction": ["location", "quote", "evidence"], "needs-pointer": ["location"]}
@@ -48,11 +48,11 @@ EXAMPLE = {
     "summary": "The parser and writer are sound. One branch still writes a placeholder country.",
     "findings": [
         {
-            "finding_id": "3f2a9c1d7e",
             "severity": "Serious",
             "category": "Intent",
             "rule_class": "hardcoded-fallback",
             "file": "apps/backend/src/import/address.ts",
+            "enclosing_symbol": "resolveCountry",
             "line": 42,
             "issue": "A blank country cell falls back to a hardcoded country.",
             "explanation": "The fallback runs before the account country lookup, so the account default never applies.",
@@ -210,8 +210,9 @@ def is_blocking(finding):
 def finding_problems(index, finding):
     label = f"findings[{index}]"
     problems = [f"{label}.{field} is required" for field in FINDING_REQUIRED if not is_text(finding.get(field))]
-    if is_text(finding.get("finding_id")) and not re.fullmatch(r"[0-9a-f]{10}", finding["finding_id"]):
-        problems.append(f"{label}.finding_id must be the 10-hex state ID from finding-state-schema.md")
+    if "finding_id" in finding and not problems and finding["finding_id"] != computed_id(finding):
+        problems.append(f"{label}.finding_id {finding['finding_id']!r} is not the ID of its file, enclosing_symbol and rule_class; "
+                        f"omit it, or write {computed_id(finding)}, as review_state.py id prints")
     if finding.get("severity") not in SEVERITIES:
         problems.append(f"{label}.severity must be one of {SEVERITIES}")
     if finding.get("origin", "introduced") not in ORIGINS:
@@ -250,6 +251,14 @@ def superseded_problems(review):
     problems = [f"thread {thread_id} is superseded by more than one finding" for thread_id in duplicates(superseded, is_thread_id)]
     problems.extend(f"thread {thread_id} is both kept and superseded" for thread_id in sorted(kept & set(superseded)))
     return problems
+
+
+def computed_id(finding):
+    return review_state.finding_id(finding.get("file") or "", finding["enclosing_symbol"], finding["rule_class"])
+
+
+def with_computed_id(finding):
+    return {**finding, "finding_id": computed_id(finding)}
 
 
 def is_thread_id(value):
@@ -358,8 +367,9 @@ def validate(review):
         return problems
     for index, finding in enumerate(review["findings"]):
         problems.extend(finding_problems(index, finding))
-    ids = [finding.get("finding_id") for finding in review["findings"]]
-    problems.extend(f"finding_id {finding_id} appears more than once" for finding_id in sorted({i for i in ids if ids.count(i) > 1 and isinstance(i, str)}))
+    ids = [computed_id(finding) for finding in review["findings"] if all(is_text(finding.get(field)) for field in ["enclosing_symbol", "rule_class"])]
+    problems.extend(f"finding_id {finding_id} appears more than once; one file, enclosing_symbol and rule_class is one finding, so merge them"
+                    for finding_id in duplicates(ids, is_text))
     for index, blocker in enumerate(review.get("blockers") or []):
         problems.extend(f"blockers[{index}].{field} is required" for field in BLOCKER_REQUIRED if not is_text(blocker.get(field)))
         problems.extend(f"blockers[{index}].{field} must be one line" for field in BLOCKER_REQUIRED if "\n" in str(blocker.get(field, "")))
@@ -558,7 +568,8 @@ def render(review, diff_text, meta):
     diff_files = parse_diff(diff_text)
     added_files = parse_diff(diff_text, added_only=True)
     body_only = bool(review.get("blockers"))
-    routed = [(finding, route(finding, diff_files, added_files, body_only)) for finding in assign_labels(review.get("findings") or [])]
+    findings = [with_computed_id(finding) for finding in review.get("findings") or []]
+    routed = [(finding, route(finding, diff_files, added_files, body_only)) for finding in assign_labels(findings)]
     kept = {finding["thread_id"]: finding for finding, _ in routed if finding.get("thread_id")}
     return {
         "summary.md": summary_body(review, routed, meta, DETAILS_IN_COMMENTS),

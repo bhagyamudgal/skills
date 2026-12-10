@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Number, read and write the /review-pr state file for one PR.
+"""Number, read and write the /review-pr state file for one PR, and compute finding IDs.
 
+id prints the finding ID of one file, enclosing symbol and rule class, as finding-state-schema.md defines it.
 round prints CURRENT_ROUND, one past the highest round posted on the PR or recorded in the state file.
 read prints the state as JSON, converting a legacy YAML state file on every read until write saves JSON.
 write validates a new state and, holding a lock on the state directory, replaces the file atomically, refusing to lower last_round, drop a stored finding or top-level block, or name another PR.
@@ -10,6 +11,7 @@ Exits 2 with one line per problem on stderr, or 3 when a legacy YAML state file 
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -63,6 +65,10 @@ class StateError(Exception):
     def __init__(self, message, exit_code=PROBLEM_EXIT):
         super().__init__(message)
         self.exit_code = exit_code
+
+
+def finding_id(file, enclosing_symbol, rule_class):
+    return hashlib.sha1(f"{file}::{enclosing_symbol}::{rule_class}".encode("utf-8")).hexdigest()[:10]
 
 
 def run_marker(head_sha, round_number):
@@ -187,6 +193,9 @@ def finding_problems(index, finding):
     problems = [f"{label}.{field} is required" for field in IDENTITY_FIELDS if not isinstance(finding.get(field), str) or not finding[field].strip()]
     if not isinstance(finding.get("id"), str) or not re.fullmatch(r"[0-9a-f]{10}", finding["id"]):
         problems.append(f"{label}.id must be the 10-hex finding ID from finding-state-schema.md, not a label like S1")
+    elif not problems and finding["id"] != (expected := finding_id(*(finding[field] for field in IDENTITY_FIELDS))):
+        problems.append(f"{label}.id {finding['id']} is not the ID of its file, enclosing_symbol and rule_class; "
+                        f"write {expected}, as review_state.py id prints, and pass --drop {finding['id']} when the stored state holds it")
     if finding.get("status") not in STATUSES:
         problems.append(f"{label}.status must be one of {STATUSES}")
     return problems
@@ -302,6 +311,9 @@ def read_input(input_path):
 
 
 def run(args):
+    if args.command == "id":
+        print(finding_id(args.path, args.symbol, args.rule_class))
+        return
     path = pathlib.Path(args.file)
     if args.command == "round":
         print(current_round(path, args.repo, args.pr))
@@ -314,6 +326,10 @@ def run(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    identity = commands.add_parser("id")
+    identity.add_argument("--path", required=True, help="the finding's repo-relative file")
+    identity.add_argument("--symbol", required=True, help="its enclosing symbol, or <module>")
+    identity.add_argument("--rule-class", required=True, help="its rule_class slug")
     for name in ["round", "read"]:
         command = commands.add_parser(name)
         command.add_argument("--repo", required=True, help="<owner>/<name>")

@@ -42,7 +42,7 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
   "last_round": 6,
   "findings": [
     {
-      "id": "9c4f2a8b1e",
+      "id": "b4d3657f6e",
       "file": "src/services/upsert-bundle.helper.ts",
       "enclosing_symbol": "upsertBundle",
       "rule_class": "error-code-wrong-branch",
@@ -67,7 +67,7 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
       ]
     },
     {
-      "id": "7e2b1c9f4a",
+      "id": "b7e8c7bd8e",
       "file": "src/handlers/import-pdf.ts",
       "enclosing_symbol": "importPdfBatch",
       "rule_class": "silent-failure",
@@ -93,9 +93,9 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
 }
 ```
 
-`id` is `sha1(file::enclosing_symbol::rule_class)`, first 10 hex chars. `label_history` holds the label each round assigned, from `round_first_seen` to `last_round`. The last four fields are the cascade fields, described under "Cascade fields" below; they are required on every finding that proposes a fix.
+`id` is `sha1(file::enclosing_symbol::rule_class)`, first 10 hex chars, computed by `scripts/review_state.py id` (see the finding-ID strategy). `label_history` holds the label each round assigned, from `round_first_seen` to `last_round`. The last four fields are the cascade fields, described under "Cascade fields" below; they are required on every finding that proposes a fix.
 
-`scripts/review_state.py write` is the only writer. It checks every entry's `id`, `file`, `enclosing_symbol`, `rule_class`, and `status`, refuses a `last_round` below the stored one, a state that drops a stored finding without `--drop <id>`, a state that drops a stored top-level block, or one that names another PR. It holds a lock on the state directory from that check until it has replaced the file atomically, so a second writer is checked against the first one's saved state. It saves the input exactly as given, so build it from `review_state.py read` and keep every top-level block, `convergence` and `publication` included. `review_state.py read` converts a legacy `<pr-number>.yml` file until the first write saves JSON; after that write it is never edited again.
+`scripts/review_state.py write` is the only writer. It checks every entry's `id`, `file`, `enclosing_symbol`, `rule_class`, and `status`, refuses an `id` that is not the hash of that entry's three identity fields, refuses a `last_round` below the stored one, a state that drops a stored finding without `--drop <id>`, a state that drops a stored top-level block, or one that names another PR. It holds a lock on the state directory from that check until it has replaced the file atomically, so a second writer is checked against the first one's saved state. It saves the input exactly as given, so build it from `review_state.py read` and keep every top-level block, `convergence` and `publication` included. `review_state.py read` converts a legacy `<pr-number>.yml` file until the first write saves JSON; after that write it is never edited again.
 
 ### Field reference
 
@@ -189,6 +189,8 @@ One id, not a list: the single *nearest* cause. When several closed findings cou
 ```python
 id = sha1(f"{file}::{enclosing_symbol}::{rule_class}").hexdigest()[:10]
 ```
+
+Never write an ID by hand: a model cannot compute SHA-1, and an invented one (`a1b2c3d4e5`) matches nothing next round. Compute it with `python3 "${CLAUDE_SKILL_DIR:?}/scripts/review_state.py" id --path <file> --symbol <enclosing_symbol> --rule-class <rule_class>`, using an empty `--path` for a finding with no file. `render_review.py` computes the same ID for every finding it renders, rejects an input `finding_id` that differs, and writes the computed one to `ids.json`; `review_state.py write` rejects a state entry whose `id` differs.
 
 ### Why this combination
 
@@ -308,7 +310,7 @@ Ahead of suppression, the regression sweep re-checks every entry with `status in
 **Step 4.95: Apply prior-state suppression**
 
 For each remaining finding:
-1. Compute its `id` from the subagent-emitted `(file, enclosing_symbol, rule_class)`.
+1. Compute its `id` from the subagent-emitted `(file, enclosing_symbol, rule_class)` with `review_state.py id`.
 2. Look up `id` in `PRIOR_STATE.findings`.
 3. If a match exists with `status in {resolved, dismissed, wontfix}`:
    - If `status == resolved`: verify the diff doesn't reintroduce the issue at `commit_sha_resolved..HEAD`. If reintroduced → mark as `regression`, keep the finding. Otherwise drop with reason: `prior-state suppression, resolved in round <round_resolved> (commit <commit_sha_resolved>)`.

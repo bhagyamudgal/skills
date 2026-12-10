@@ -46,7 +46,7 @@ means V2 dropped that entry. Re-check it inline rather than reading silence as s
 
 For each remaining finding:
 
-1. Compute `id = sha1(<file>::<enclosing_symbol>::<rule_class>).hexdigest()[:10]`.
+1. Compute `id` with `python3 "${CLAUDE_SKILL_DIR:?}/scripts/review_state.py" id --path <file> --symbol <enclosing_symbol> --rule-class <rule_class>`, one call per finding in a single shell loop. Never write the ID by hand.
    - If subagent failed to emit `Rule-class:` or `Enclosing-symbol:`, synthesize: `enclosing_symbol = "<module>"`, `rule_class` = the Issue's words lowercased, with stop-words removed, every character outside `[a-z0-9]` stripped, and words left empty dropped, then the first 3 hyphen-joined, so it matches the renderer's slug pattern; `unclassified` when no word remains. Log a warning so the prompt can be tuned.
 
 2. Look up `id` in `PRIOR_STATE.findings`. If a match exists with `status in {resolved, dismissed, wontfix}`:

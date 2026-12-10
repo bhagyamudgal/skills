@@ -23,7 +23,7 @@ HAS_RUBY = shutil.which("ruby") is not None
 
 
 def finding(**overrides):
-    return {"id": "9c4f2a8b1e", "file": "src/upsert.ts", "enclosing_symbol": "upsertBundle",
+    return {"id": "20ee1869cb", "file": "src/upsert.ts", "enclosing_symbol": "upsertBundle",
             "rule_class": "silent-failure", "status": "active", **overrides}
 
 
@@ -358,6 +358,11 @@ class WriteTest(StateFileTest):
         with self.assertRaisesRegex(review_state.StateError, r"findings\[0\]\.id must be the 10-hex"):
             review_state.write_state(self.path, state(findings=[finding(id="S1")]))
 
+    def test_invented_id_is_rejected_with_the_computed_one(self):
+        with self.assertRaisesRegex(review_state.StateError, r"findings\[0\]\.id a1b2c3d4e5 is not the ID of its file, enclosing_symbol and rule_class; "
+                                                             r"write 20ee1869cb, as review_state.py id prints, and pass --drop a1b2c3d4e5"):
+            review_state.write_state(self.path, state(findings=[finding(id="a1b2c3d4e5")]))
+
     def test_missing_identity_field_is_rejected(self):
         with self.assertRaisesRegex(review_state.StateError, r"findings\[0\]\.rule_class is required"):
             review_state.write_state(self.path, state(findings=[finding(rule_class="")]))
@@ -390,6 +395,10 @@ class MainTest(StateFileTest):
         self.store(state(last_round=1))
         with mock.patch.object(review_state, "highest_posted_round", return_value=13):
             self.assertEqual(self.run_main("round", "--repo", REPO, "--pr", str(PR), "--file", str(self.path))[:2], (0, "14\n"))
+
+    def test_id_prints_the_hash_of_file_symbol_and_rule_class(self):
+        self.assertEqual(self.run_main("id", "--path", "src/upsert.ts", "--symbol", "upsertBundle", "--rule-class", "silent-failure")[:2],
+                         (0, "20ee1869cb\n"))
 
     def test_write_problem_exits_two(self):
         source = pathlib.Path(self.tmp.name) / "new.json"

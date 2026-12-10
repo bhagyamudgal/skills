@@ -18,7 +18,7 @@ MIGRATION_NOTE = "Needs a migration before merge:"
 def review_from(scenario, verdict):
     given = scenario["review_input"]
     finding = render_review.EXAMPLE["findings"][0]
-    findings = [{**finding, "finding_id": f"{index:010x}", "severity": entry["severity"], "origin": entry["origin"],
+    findings = [{**finding, "enclosing_symbol": f"symbol{index}", "severity": entry["severity"], "origin": entry["origin"],
                  **({"blame": "abc1234"} if entry["origin"] == "pre-existing" else {})}
                 for index, entry in enumerate(given["findings"])]
     return {
