@@ -73,6 +73,10 @@ def finding_id(file, enclosing_symbol, rule_class):
     return hashlib.sha1(f"{file}::{enclosing_symbol}::{rule_class}".encode("utf-8")).hexdigest()[:10]
 
 
+def identity_id(finding):
+    return finding_id(*(finding[field] for field in IDENTITY_FIELDS))
+
+
 def run_marker(head_sha, round_number):
     return f"<!-- review-pr:run sha={head_sha} round={round_number} -->"
 
@@ -210,7 +214,7 @@ def finding_problems(index, finding):
     problems = [f"{label}.{field} is required" for field in IDENTITY_FIELDS if not is_identity_value(field, finding.get(field))]
     if not isinstance(finding.get("id"), str) or not re.fullmatch(r"[0-9a-f]{10}", finding["id"]):
         problems.append(f"{label}.id must be the 10-hex finding ID from finding-state-schema.md, not a label like S1")
-    elif not problems and finding["id"] != (expected := finding_id(*(finding[field] for field in IDENTITY_FIELDS))):
+    elif not problems and finding["id"] != (expected := identity_id(finding)):
         problems.append(f"{label}.id {finding['id']} is not the ID of its file, enclosing_symbol and rule_class; "
                         f"write {expected}, as review_state.py id prints, and pass --drop {finding['id']} when the stored state holds it")
     if finding.get("status") not in STATUSES:
@@ -342,7 +346,7 @@ def merge_entries(kept, other):
 def merge_by_computed_id(findings):
     merged = {}
     for finding in findings:
-        computed = {**finding, "id": finding_id(*(finding[field] for field in IDENTITY_FIELDS))}
+        computed = {**finding, "id": identity_id(finding)}
         kept = merged.get(computed["id"])
         merged[computed["id"]] = computed if kept is None else merge_entries(kept, computed)
     return list(merged.values())
