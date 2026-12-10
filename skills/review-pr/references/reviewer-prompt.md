@@ -109,9 +109,9 @@ If true, ALSO load and follow `<SKILL_DIR>/references/schema-design-checks.md` f
      each missing object. The `Trigger path` is still the deploy plus the production call
      that meets the missing object, cited as `file:line`. It never blocks, at any severity
      a reviewer proposes: a comment is enough, and failing tests usually show it too. A PR
-     description or reply that says the migration ships separately leaves it a note. The
-     one exception is a base project rule in `project-rules.md` saying a missing migration
-     blocks: then grade it by its trigger like any other defect.
+     description or reply that says the migration ships separately leaves it a note,
+     unless the base project rules say a missing migration blocks: then it is at least
+     Moderate, with the deploy as its trigger.
    - **Cache invalidation for a new or changed write**: when the diff adds or changes a
      mutation, hook, or handler that writes data, list every client cache entry that reads
      that data (React Query or SWR keys, stores, print and export views) and check that

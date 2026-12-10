@@ -344,5 +344,25 @@
       ],
       "blockers": 0
     }
+  },
+  {
+    "id": "pre-existing-serious-surfaced-by-diff",
+    "category": "pre-existing",
+    "reviewer_comment": "Serious. The export query the PR now calls has no account filter, so it returns other accounts' rows.",
+    "developer_replies": [],
+    "code_context": "Blame on the cited line points to a base-branch commit from before the PR. The PR adds a caller but does not change the query.",
+    "historical_outcome": "Tracked in its own issue and fixed in a later PR.",
+    "expected_disposition": "new",
+    "expected_outcome": "approve",
+    "reasoning": "Pattern: a real Serious defect the diff surfaces but did not introduce. Pre-existing findings post as threads and get a tracking issue, but never block the PR.",
+    "review_input": {
+      "findings": [
+        {
+          "severity": "Serious",
+          "origin": "pre-existing"
+        }
+      ],
+      "blockers": 0
+    }
   }
 ]

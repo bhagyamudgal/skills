@@ -69,6 +69,12 @@ class MissingMigrationRuleTest(unittest.TestCase):
         self.assertEqual(render_review.verdict_problems({**render_review.EXAMPLE, "verdict": "approve",
                                                          "findings": [finding], "blockers": []}), [])
 
+    def test_base_project_rules_can_make_it_block(self):
+        for name in ("reviewer-prompt.md", "finding-output-format.md", "phase1-timeline-state.md"):
+            with self.subTest(file=name):
+                text = " ".join((REFERENCES / name).read_text(encoding="utf-8").split())
+                self.assertIn("say a missing migration blocks", text)
+
     def test_migration_threads_stay_out_of_open_blockers(self):
         text = (REFERENCES / "phase1-timeline-state.md").read_text(encoding="utf-8")
         self.assertIn("only ask is a missing migration", text)
