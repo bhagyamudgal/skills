@@ -589,6 +589,45 @@ class KeptCorrectionTest(unittest.TestCase):
                       render_review.validate(review))
 
 
+def superseding(*thread_ids):
+    review = example()
+    review["findings"] = [finding(supersedes=list(thread_ids))]
+    return review
+
+
+class SupersededThreadTest(unittest.TestCase):
+    def test_ids_carry_the_outdated_threads_a_new_thread_replaces(self):
+        self.assertEqual(render(superseding("PRRT_outdated"))["ids.json"][0]["supersedes"], ["PRRT_outdated"])
+
+    def test_superseding_finding_still_posts_its_own_thread(self):
+        self.assertEqual(len(render(superseding("PRRT_outdated"))["line_comments.json"]), 1)
+
+    def test_finding_without_supersedes_carries_no_key(self):
+        self.assertNotIn("supersedes", render(example())["ids.json"][0])
+
+    def test_superseding_review_validates(self):
+        self.assertEqual(render_review.validate(superseding("PRRT_outdated")), [])
+
+    def test_label_shaped_superseded_thread_is_rejected(self):
+        self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
+                      render_review.validate(superseding("S1")))
+
+    def test_empty_supersedes_is_rejected(self):
+        self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
+                      render_review.validate(superseding()))
+
+    def test_kept_correction_cannot_supersede(self):
+        review = kept_correction()
+        review["findings"][0]["supersedes"] = ["PRRT_outdated"]
+        self.assertIn("findings[0] keeps a disputed thread, so it posts no new thread to supersede outdated ones",
+                      render_review.validate(review))
+
+    def test_one_thread_superseded_twice_is_rejected(self):
+        review = superseding("PRRT_outdated")
+        review["findings"].append(finding(finding_id="aaaaaaaaaa", supersedes=["PRRT_outdated"]))
+        self.assertIn("thread PRRT_outdated is superseded by more than one finding", render_review.validate(review))
+
+
 class ValidationTest(unittest.TestCase):
     def test_example_validates(self):
         self.assertEqual(render_review.validate(render_review.EXAMPLE), [])

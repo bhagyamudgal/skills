@@ -228,6 +228,27 @@ def finding_problems(index, finding):
         problems.append(f"{label}.rule_class must be the lowercase slug from finding-state-schema.md")
     if "thread_id" in finding and not is_thread_id(finding["thread_id"]):
         problems.append(f"{label}.thread_id must be the PRRT_ node ID of the disputed thread it keeps")
+    problems.extend(supersedes_problems(label, finding))
+    return problems
+
+
+def supersedes_problems(label, finding):
+    if "supersedes" not in finding:
+        return []
+    superseded = finding["supersedes"]
+    if not isinstance(superseded, list) or not superseded or not all(is_thread_id(thread_id) for thread_id in superseded):
+        return [f"{label}.supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces"]
+    if "thread_id" in finding:
+        return [f"{label} keeps a disputed thread, so it posts no new thread to supersede outdated ones"]
+    return [f"{label}.supersedes names thread {thread_id} more than once" for thread_id in duplicates(superseded, is_thread_id)]
+
+
+def superseded_problems(review):
+    kept = {finding.get("thread_id") for finding in review["findings"]}
+    superseded = [thread_id for finding in review["findings"] if isinstance(finding.get("supersedes"), list)
+                  for thread_id in set(finding["supersedes"]) if is_thread_id(thread_id)]
+    problems = [f"thread {thread_id} is superseded by more than one finding" for thread_id in duplicates(superseded, is_thread_id)]
+    problems.extend(f"thread {thread_id} is both kept and superseded" for thread_id in sorted(kept & set(superseded)))
     return problems
 
 
@@ -348,6 +369,7 @@ def validate(review):
         problems.extend(f"resolved[{index}].{field} is required" for field in RESOLVED_REQUIRED if item.get(field) in (None, ""))
     problems.extend(replies_problems(review))
     problems.extend(kept_thread_problems(review))
+    problems.extend(superseded_problems(review))
     problems.extend(answered_problems(review))
     problems.extend(verdict_problems(review))
     problems.extend(f"{name} contains an em or en dash outside backticks; use a period or a comma"
@@ -547,7 +569,8 @@ def render(review, diff_text, meta):
         "monolithic.md": monolithic_body(review, routed, meta),
         "ids.json": [{"finding_id": finding["finding_id"], "label": finding["label"], "tier": tier,
                       "file": finding.get("file"), "line": finding.get("line"),
-                      **({"thread_id": finding["thread_id"]} if tier == "existing" else {})} for finding, tier in routed],
+                      **({"thread_id": finding["thread_id"]} if tier == "existing" else {}),
+                      **({"supersedes": finding["supersedes"]} if finding.get("supersedes") else {})} for finding, tier in routed],
         "replies.json": [{"thread_id": reply["thread_id"], "answers_comment_id": reply["answers_comment_id"], "kind": reply["kind"],
                           "body": reply_body(reply, meta["head_sha"], kept.get(reply["thread_id"]) if reply["kind"] == "correction" else None)}
                          for reply in review.get("replies") or []],
