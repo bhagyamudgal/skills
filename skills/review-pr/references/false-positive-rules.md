@@ -104,7 +104,7 @@ rules:
           read at runtime) between that caller and the cited line
         - a test that asserts the opposite behavior for this finding's exact trigger and state
           (e.g. "concurrent applies install only once" against a double-install race), or, for a
-          race inside one process, no await or yield point between the check and the act
+          race inside one process, no await, yield point, or re-entrant synchronous callback between the check and the act
         - zero writers of the data a "fails on existing rows" claim needs, such as a table
           created in an unmerged migration
       If any item shows the trigger cannot happen → evidence_present_drop (DROP).

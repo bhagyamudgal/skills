@@ -225,12 +225,12 @@ The subagent prompt MUST emit `rule_class` for every finding. Use a slug from th
 Phase 1 computes `$CACHE_FILE`, `CURRENT_HEAD`, and the pinned base OID; everything below describes what that file contains and which of three replay branches the comparison selects.
 
 ```bash
-REVIEW_CACHE_CONTRACT_VERSION=3
+REVIEW_CACHE_CONTRACT_VERSION=4
 ```
 
 ```json
 {
-  "contract_version": 3,
+  "contract_version": 4,
   "last_run_sha": "abc123...",
   "base_sha": "def456...",
   "last_run_timestamp": "2026-04-11T13:29:50Z",
