@@ -12,7 +12,7 @@ Substitute `<SKILL_DIR>` in every prompt below before dispatching, exactly as de
 
 ## V1: Class-sweep verifier (step 4.55)
 
-Dispatch when ANY finding has a missing `class_completeness` audit, a verdict of `INCOMPLETE`, or an `Enclosing-symbol` that is exported or lives in a shared package.
+Dispatch when ANY finding has a missing `class_completeness` audit, a verdict of `INCOMPLETE`, or an `Enclosing-symbol` that is exported or lives in a shared package. Also mark every finding the `unreachable-trigger` rule in `<SKILL_DIR>/references/false-positive-rules.md` would test, which includes every Moderate-or-above runtime claim but not a finding already Minor and latent, as `trigger-check: yes` in the list V1 receives, and dispatch V1 for those too. One caller search serves both the class sweep and step 4.6.
 
 ```
 For each finding below, find EVERY site in the repo matching its rule_class signature,
@@ -30,6 +30,15 @@ never reconciles two schemas:
 
 `affected` means the site exhibits this rule_class; `not-affected` means you looked and it
 does not. Never write `handled`. That is the state file's separate, later question.
+
+For each finding marked `trigger-check: yes`, add this block, using the callers and writers
+your sweep already found:
+  trigger_check:
+    callers: <file:line of each production (non-test) caller of the cited symbol, or writer of the cited data>
+      - <file:line>: validated-upstream | type-excludes-value | trust-boundary | unguarded, <one clause>
+    opposing_test: <test file:line and name that asserts the opposite behavior, or "none found">
+    yield_point: <file:line of the await between check and act, or "none" (race claims only)>
+    writers: <file:line of each writer of the data, or "none" (existing-data claims only)>
 
 Do not judge severity. Do not suggest fixes. Report sites.
 ```

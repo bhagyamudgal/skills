@@ -90,9 +90,10 @@ keeping its `file`, `line` (absent for file-level threads), `author_login`, and 
 Outdated threads stay out: the code moved under them, so they no longer describe the head
 under review. A viewer-owned thread whose newest comment in `ANSWERED_COMMENTS` is recorded as `accepted`
 stays out too: `/review-pr` already withdrew that finding, even if resolving its thread failed. A later `correction` or `needs-pointer` answer on the same thread puts it back. Threads whose first comment carries `<!-- review-pr:origin=pre-existing -->` stay out too: that code
-predates the PR, so its thread is never this PR's to clear. The marker lives in the comment,
+predates the PR, so its thread is never this PR's to clear. So do threads whose first comment carries
+`<!-- review-pr:blocking=false -->`, or whose first comment is a viewer-owned `/review-pr` comment opening `🔵 **Minor**` (threads posted before the marker existed): a Minor finding never blocks, in the round that posts it or any later one. The exception is a thread whose newest viewer-owned comment carrying a `review-pr:reply ... kind=correction` marker lacks `blocking=false`: that correction promoted the finding above Minor, so the thread blocks. The marker lives in the comment,
 so this works before the state file loads and when no state file exists. `OPEN_BLOCKERS` never feeds dedupe. Dedupe still drops re-reported findings
-so no duplicate threads are created. `OPEN_BLOCKERS` feeds the Phase 3 step 8 and step 9
+so no duplicate threads are created, except a Minor thread's finding that returns at Moderate or above (critic step 3, item 2). `OPEN_BLOCKERS` feeds the Phase 3 step 8 and step 9
 verdict guards: neither an approve nor a senior-engineer Yes may stand while blockers are open.
 
 ### Load review-state (multi-round dedup)

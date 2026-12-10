@@ -61,4 +61,7 @@ Check for silent failures, swallowed errors, and inadequate error handling in th
 ## Already closed in earlier rounds, do not re-raise
 Read the closed-findings list in <TIMELINE_FILE>.
 Re-raise one only when the diff shows the resolving code was reverted.
+
+## Trigger path
+End every finding with `Trigger path:` naming the production caller, user action, or data that reaches it, as file:line, or `latent: <why>`. Tests are not production callers, but broken test or build tooling and a published package's exports are reachable. A latent finding is Minor.
 ```

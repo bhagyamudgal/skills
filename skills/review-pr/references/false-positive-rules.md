@@ -2,6 +2,8 @@
 
 Loaded by main at Phase 3 step 4.6, whenever at least one finding survives step 4.5. SKILL.md keeps the iterator contract, `id` / `trigger` / `evidence_check` / `action`, applied in order, every fire logged to Filtered Out with the rule `id`. This file holds the rules that iterator runs, and is the single source of truth for false-positive filtering: adding a new false-positive class is a one-row edit here.
 
+A downgrade from `unreachable-trigger` lands at Minor whatever the starting severity, and a Minor finding never blocks the verdict at step 8. That is the point of the rule.
+
 The table is consulted per finding, not read linearly. Match a finding's `Issue` / `Why` text against each `trigger` in order; run the `evidence_check` only when the trigger hits.
 
 ---
@@ -79,4 +81,41 @@ rules:
     action: downgrade-1-and-note   # plus DROP if "by design" comment found
     note: "Note: a named default (<CONST>) handles the absent value. Likely intentional design, not a propagation bug."
     log_reason: "default-fallback: found <CONST>"
+
+  - id: unreachable-trigger
+    trigger: |
+      Every finding at Moderate or above that makes a runtime claim, whatever its wording.
+      Also any finding whose `Trigger path:` is missing (a reviewer skipped the field),
+      empty, or starts with "latent", or whose Issue / Why matches
+      (?i)\b(untyped|malformed|crafted|hand-crafted|corrupt\w*|concurrent(ly)?|races?|racing|existing rows|could|if a caller|no real caller|no writer)\b
+    evidence_check: |
+      Skip with INAPPLICABLE when the finding is already Minor and its Trigger path already starts
+      with "latent". "n/a, no runtime claim" is INAPPLICABLE only for a DRY, Reusability,
+      Unnecessary, or Architecture finding whose Issue names no runtime failure; on any other
+      finding treat that value as missing.
+      Enumerate the real callers of the cited symbol, or the real writers of the cited data.
+      Reuse V1's trigger_check block from step 4.55 when V1 covered this finding; otherwise run
+      the same caller and writer search inline in main. Never dispatch a new subagent for it.
+      Look for each of:
+        - upstream validation on every caller path (a Zod parse, a CLI validator, a guard
+          clause) that rejects the claimed input
+        - a type on every caller that excludes the claimed value, with no trust boundary
+          (HTTP body, webhook, file import, DB row written by another service, env or config
+          read at runtime) between that caller and the cited line
+        - a test that asserts the opposite behavior for this finding's exact trigger and state
+          (e.g. "concurrent applies install only once" against a double-install race), or, for a
+          race inside one process, no await, yield point, or re-entrant synchronous callback between the check and the act
+        - zero writers of the data a "fails on existing rows" claim needs, such as a table
+          created in an unmerged migration
+      If any item shows the trigger cannot happen → evidence_present_drop (DROP).
+      Else if the Trigger path is missing, latent, or cites no production call site, user
+      action, or writer that the search confirms → evidence_present (downgrade to Minor + note).
+      Tests are not production callers of the code under test, so a path only a test reaches
+      is latent. Two exceptions count as reachable: an exported symbol of a published package
+      (not a private workspace package), whose callers live outside the repo, and a defect in
+      test or build tooling that breaks the suite or CI.
+      Else (the search confirms a traced real path) → evidence_absent.
+    action: drop-or-downgrade-to-minor   # DROP when impossible, Minor + note when merely unshown
+    note: "Note: latent, no reachable trigger. <the caller, type, test, or writer search that came up empty>"
+    log_reason: "unreachable-trigger: <dropped: what rules the trigger out | downgraded: no traced path>"
 ```

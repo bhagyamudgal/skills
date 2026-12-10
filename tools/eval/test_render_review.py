@@ -101,6 +101,13 @@ def clean_approve():
     return review
 
 
+def minor_only_approve():
+    review = example()
+    review.update(verdict="approve", findings=[finding(severity="Minor")],
+                  senior_approval={"approved": True, "reason": "Only Minor notes remain."})
+    return review
+
+
 def verdict_line_fields(summary):
     lines = summary.splitlines()
     return lines[lines.index("## PR Review: #123") + 1].split()
@@ -115,6 +122,34 @@ class SummaryShapeTest(unittest.TestCase):
 
     def test_clean_approve_keeps_the_rerun_parser_fields(self):
         self.assertEqual(verdict_line_fields(render(clean_approve())["summary.md"])[:3], ["✅", "approve", "|"])
+
+    def test_minor_only_approve_keeps_the_rerun_parser_fields(self):
+        self.assertEqual(verdict_line_fields(render(minor_only_approve())["summary.md"])[:3], ["✅", "approve", "|"])
+
+    def test_minor_only_summary_marks_findings_non_blocking(self):
+        self.assertIn(render_review.NON_BLOCKING_NOTE, render(minor_only_approve())["summary.md"])
+
+    def test_blocking_summary_has_no_non_blocking_note(self):
+        self.assertNotIn(render_review.NON_BLOCKING_NOTE, render(example())["summary.md"])
+
+    def test_minor_only_findings_still_post_as_threads(self):
+        self.assertEqual(len(render(minor_only_approve())["line_comments.json"]), 1)
+
+    def test_minor_comment_carries_the_non_blocking_marker(self):
+        body = render(minor_only_approve())["line_comments.json"][0]["body"]
+        self.assertTrue(body.endswith(render_review.NON_BLOCKING_MARKER))
+
+    def test_blocking_comment_has_no_non_blocking_marker(self):
+        self.assertNotIn(render_review.NON_BLOCKING_MARKER, render(example())["line_comments.json"][0]["body"])
+
+    def test_non_blocking_note_names_only_new_findings(self):
+        review = minor_only_approve()
+        review["findings"].append(finding(finding_id="aa11bb22cc", severity="Serious", origin="pre-existing", blame="abc1234"))
+        self.assertIn("Every new finding is Minor", render(review)["summary.md"])
+
+    def test_minor_comment_header_says_non_blocking(self):
+        body = render(minor_only_approve())["line_comments.json"][0]["body"]
+        self.assertTrue(body.startswith("🔵 **Minor** · Intent · Non-blocking"))
 
     def test_clean_approve_says_no_findings(self):
         summary = render(clean_approve())["summary.md"]
@@ -244,7 +279,7 @@ class FindingOrderTest(unittest.TestCase):
 class CommentShapeTest(unittest.TestCase):
     def test_comment_carries_every_field_label_in_order(self):
         body = render(example())["line_comments.json"][0]["body"]
-        labels = ["**Why it matters**:", "**Suggested fix**:", "**Inverse risk**:", "**Class-sites**:"]
+        labels = ["**Why it matters**:", "**Trigger path**:", "**Suggested fix**:", "**Inverse risk**:", "**Class-sites**:"]
         self.assertEqual(sorted(labels, key=body.index), labels)
 
     def test_comment_header_has_no_round_label(self):
@@ -285,6 +320,11 @@ class BlockedPathTest(unittest.TestCase):
     def test_blocked_path_posts_no_threads(self):
         outputs = render(self.blocked(findings=[finding(origin="pre-existing", blame="abc1234")]))
         self.assertEqual((outputs["line_comments.json"], outputs["file_level.json"]), ([], []))
+
+    def test_blocked_path_lists_minor_findings_beside_the_blockers(self):
+        review = self.blocked(findings=[finding(severity="Minor")], verdict="request-changes")
+        summary = render(review)["summary.md"]
+        self.assertTrue("These open threads still block this PR" in summary and "| m1 |" in summary)
 
     def test_blocked_path_keeps_pre_existing_detail_in_the_body(self):
         summary = render(self.blocked(findings=[finding(origin="pre-existing", blame="abc1234")]))["summary.md"]
@@ -543,6 +583,11 @@ class ValidationTest(unittest.TestCase):
         del review["findings"][0]["inverse_risk"]
         self.assertIn("findings[0].inverse_risk is required", render_review.validate(review))
 
+    def test_missing_trigger_path_is_rejected(self):
+        review = example()
+        del review["findings"][0]["trigger_path"]
+        self.assertIn("findings[0].trigger_path is required", render_review.validate(review))
+
     def test_unknown_severity_is_rejected(self):
         review = example()
         review["findings"][0]["severity"] = "Major"
@@ -561,12 +606,31 @@ class ValidationTest(unittest.TestCase):
     def test_approve_with_introduced_finding_is_rejected(self):
         review = example()
         review["verdict"] = "approve"
-        self.assertIn("verdict must be request-changes while any introduced finding survives", render_review.validate(review))
+        self.assertIn("verdict must be request-changes while any Moderate or higher introduced finding survives", render_review.validate(review))
 
-    def test_blockers_with_introduced_findings_are_rejected(self):
+    def test_blockers_with_blocking_findings_are_rejected(self):
         review = example()
         review["blockers"] = [render_review.ENTRY_SHAPES["blockers"]]
-        self.assertIn("blockers apply only when no introduced finding survives", render_review.validate(review))
+        self.assertIn("blockers apply only when no Moderate or higher introduced finding survives", render_review.validate(review))
+
+    def test_minor_only_review_validates_as_approve(self):
+        self.assertEqual(render_review.validate(minor_only_approve()), [])
+
+    def test_minor_only_request_changes_is_rejected(self):
+        review = minor_only_approve()
+        review["verdict"] = "request-changes"
+        self.assertIn("verdict must be approve when no Moderate or higher introduced finding or blocker remains", render_review.validate(review))
+
+    def test_moderate_finding_still_requires_request_changes(self):
+        review = minor_only_approve()
+        review["findings"] = [finding(severity="Moderate")]
+        self.assertIn("verdict must be request-changes while any Moderate or higher introduced finding survives", render_review.validate(review))
+
+    def test_minor_findings_with_open_blockers_validate(self):
+        review = minor_only_approve()
+        review.update(verdict="request-changes", blockers=[render_review.ENTRY_SHAPES["blockers"]],
+                      senior_approval={"approved": False, "reason": "An open thread still blocks it."})
+        self.assertEqual(render_review.validate(review), [])
 
     def test_resolved_entry_needs_its_keys(self):
         review = example()
