@@ -105,8 +105,8 @@ rules:
         - a test that asserts the opposite behavior for this finding's exact trigger and state
           (e.g. "concurrent applies install only once" against a double-install race), or, for a
           race inside one process, no await, yield point, or re-entrant synchronous callback between the check and the act
-        - zero writers of the data a "fails on existing rows" claim needs, such as a table
-          created in an unmerged migration
+        - zero writers, at head or in any earlier version, of the data a "fails on existing
+          rows" claim needs, such as a table created in an unmerged migration
         - an auth decorator, guard, or service query on every caller path that already enforces
           the boundary the claim says is crossed (a role check alone does not answer a
           cross-account claim), for a missing-ownership or cross-account claim (a lookup keyed by id alone does not count against this)
