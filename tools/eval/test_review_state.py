@@ -426,6 +426,17 @@ class MigrateIdsTest(StateFileTest):
         review_state.migrate_ids(self.path, REPO, PR)
         self.assertEqual([(entry["id"], entry["status"]) for entry in self.stored_findings()], [("20ee1869cb", "resolved")])
 
+    def test_collision_keeps_the_losing_entry_fields(self):
+        invented = finding(id="a1b2c3d4e5", status="resolved", round_first_seen=3,
+                           class_sites=[{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": False}])
+        hashed = finding(github_thread_id="PRRT_x", round_first_seen=1,
+                         class_sites=[{"site": "b.ts::off", "handled": True}])
+        self.store(state(findings=[hashed, invented]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        [entry] = self.stored_findings()
+        self.assertEqual((entry["status"], entry["github_thread_id"], entry["round_first_seen"], entry["class_sites"]),
+                         ("resolved", "PRRT_x", 1, [{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": True}]))
+
     def test_entry_without_identity_is_dropped(self):
         self.store(state(findings=[finding(), {"id": "S1", "status": "active"}]))
         self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), (["S1"], 1))

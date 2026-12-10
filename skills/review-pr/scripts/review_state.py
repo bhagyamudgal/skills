@@ -320,13 +320,31 @@ def has_identity(finding):
     return isinstance(finding, dict) and all(is_identity_value(field, finding.get(field)) for field in IDENTITY_FIELDS)
 
 
+def merge_class_sites(first, second):
+    handled = {}
+    for site in (first or []) + (second or []):
+        handled[site["site"]] = handled.get(site["site"], False) or site["handled"]
+    return [{"site": site, "handled": is_handled} for site, is_handled in handled.items()] or None
+
+
+def merge_entries(kept, other):
+    if STATUS_RANK.get(other.get("status"), 3) < STATUS_RANK.get(kept.get("status"), 3):
+        kept, other = other, kept
+    merged = {key: other.get(key) if kept.get(key) is None else kept[key] for key in {**other, **kept}}
+    first_seen = [entry["round_first_seen"] for entry in (kept, other) if isinstance(entry.get("round_first_seen"), int)]
+    if first_seen:
+        merged["round_first_seen"] = min(first_seen)
+    if "class_sites" in merged:
+        merged["class_sites"] = merge_class_sites(kept.get("class_sites"), other.get("class_sites"))
+    return merged
+
+
 def merge_by_computed_id(findings):
     merged = {}
     for finding in findings:
         computed = {**finding, "id": finding_id(*(finding[field] for field in IDENTITY_FIELDS))}
         kept = merged.get(computed["id"])
-        if kept is None or STATUS_RANK.get(computed.get("status"), 3) < STATUS_RANK.get(kept.get("status"), 3):
-            merged[computed["id"]] = computed
+        merged[computed["id"]] = computed if kept is None else merge_entries(kept, computed)
     return list(merged.values())
 
 
