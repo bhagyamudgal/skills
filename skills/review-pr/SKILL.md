@@ -115,6 +115,10 @@ Size: <additions>/<deletions> lines across <N> files
 Draft: <yes|no>
 ```
 
+### Load project review rules
+
+Before the timeline step, read `CLAUDE.md` and `AGENTS.md` at the repo root and in each directory above a changed file, plus `.claude/review-guidelines.md`, at `$PINNED_BASE_OID`, never the worktree, so a PR cannot rewrite them for its own review. When `git cat-file -e "$PINNED_BASE_OID^{commit}"` fails, run `git fetch --no-tags origin "$BASE_REF_NAME"` once. Then use `git show "$PINNED_BASE_OID:<path>"` if the commit is now local, else `gh api "repos/<owner>/<repo>/contents/<path>?ref=$PINNED_BASE_OID"`. Skip a path that does not exist at the base, and log any other failed read as `project rules unreadable: <path>: <error>`, so an empty `PROJECT_RULES` never hides a fetch failure. Keep the ones that exist, each under its path as a heading, as `PROJECT_RULES`. `.claude/review-guidelines.md` records decisions a repo has settled and work done outside a PR's diff. Step 5.5 drops a finding these files settle, and a reply citing one is checked against them.
+
 ### Build the prior-review timeline
 
 Pull every review thread and read the saved state per `${CLAUDE_SKILL_DIR}/references/phase1-timeline-state.md`. Load it now. It holds the thread query, the prior-findings shape, the state-file read plus round seeding, and the cache branches. What it builds feeds Phase 3 dedupe and the round-2 regression sweep.
@@ -278,7 +282,7 @@ In cross-repo mode, fetch via `gh api "repos/<owner>/<repo>/contents/.claude/rev
 
 ### Stage the handoff files
 
-Subagents never fetch the diff or receive pasted context. At the end of Phase 1, write these into a per-PR subdirectory next to `$STATE_FILE`, named for the state file without `.json` plus `-handoff`, such as `.claude/review-state/123-handoff/`, so it can never be mistaken for the state file (batch mode shares the directory across concurrent flows): `diff.full.patch` (full diff, for the hunter, cross-cutting reviewer, security reviewer, and V3), `diff.chunk-N.patch` (per-chunk diffs split by file, chunked mode only), `repo-map.md` (repo map from the step above), `timeline.md` (intent model plus prior timeline and closed findings). No prompt tells a subagent to run `gh pr diff`. Prompts carry file paths plus the small inline intent.
+Subagents never fetch the diff or receive pasted context. At the end of Phase 1, write these into a per-PR subdirectory next to `$STATE_FILE`, named for the state file without `.json` plus `-handoff`, such as `.claude/review-state/123-handoff/`, so it can never be mistaken for the state file (batch mode shares the directory across concurrent flows): `diff.full.patch` (full diff, for the hunter, cross-cutting reviewer, security reviewer, and V3), `diff.chunk-N.patch` (per-chunk diffs split by file, chunked mode only), `repo-map.md` (repo map from the step above), `timeline.md` (intent model plus prior timeline and closed findings), `project-rules.md` (`PROJECT_RULES`). No prompt tells a subagent to run `gh pr diff`. Prompts carry file paths plus the small inline intent.
 
 ---
 
@@ -431,6 +435,8 @@ If `SUPPRESSIONS` was loaded in Phase 1, match each remaining finding:
 3. If `file` set, also check finding's `File` path contains the string.
 
 If ALL specified conditions match: DROP, log `suppressed by .claude/review-suppressions.yml: "<reason>" (pattern: "<pattern>")`.
+
+Also DROP a finding that a decision `PROJECT_RULES` records as settled covers, and log `settled in <path>: "<quoted rule>"`.
 
 Suppressions drop findings at every severity, Critical and Serious included. A team that explicitly accepted a pattern outranks the review, and `reason` keeps the drop auditable.
 
