@@ -602,6 +602,17 @@ class SupersededThreadTest(unittest.TestCase):
     def test_superseding_finding_still_posts_its_own_thread(self):
         self.assertEqual(len(render(superseding("PRRT_outdated"))["line_comments.json"]), 1)
 
+    def test_body_tier_finding_drops_supersedes_with_a_warning(self):
+        review = superseding("PRRT_outdated")
+        review["findings"][0]["line"] = 7
+        outputs = render(review)
+        self.assertEqual(("supersedes" in outputs["ids.json"][0], outputs["ids.json"][0]["tier"], len(render_review.dropped_supersedes(outputs, review))),
+                         (False, "body", 1))
+
+    def test_threaded_finding_warns_nothing(self):
+        review = superseding("PRRT_outdated")
+        self.assertEqual(render_review.dropped_supersedes(render(review), review), [])
+
     def test_finding_without_supersedes_carries_no_key(self):
         self.assertNotIn("supersedes", render(example())["ids.json"][0])
 
@@ -615,6 +626,15 @@ class SupersededThreadTest(unittest.TestCase):
     def test_empty_supersedes_is_rejected(self):
         self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
                       render_review.validate(superseding()))
+
+    def test_object_in_supersedes_is_a_shape_error_not_a_crash(self):
+        self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
+                      render_review.validate(superseding({})))
+
+    def test_list_thread_id_is_a_shape_error_not_a_crash(self):
+        review = example()
+        review["findings"][0]["thread_id"] = []
+        self.assertIn("findings[0].thread_id must be the PRRT_ node ID of the disputed thread it keeps", render_review.validate(review))
 
     def test_kept_correction_cannot_supersede(self):
         review = kept_correction()

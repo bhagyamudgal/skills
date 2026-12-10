@@ -38,6 +38,7 @@ DETAILS_IN_COMMENTS = "*Details in review comments below.*"
 DETAILS_BELOW = "*Details below.*"
 NON_BLOCKING_NOTE = "Every new finding is Minor and non-blocking. None of them holds this PR."
 NON_BLOCKING_MARKER = "<!-- review-pr:blocking=false -->"
+THREAD_TIERS = ["line", "file"]
 RULE_CLASS_PATTERN = r"[a-z0-9][a-z0-9+._-]*"
 NEEDS_POINTER_TEXT = "I'm keeping this finding open. Your reply doesn't name a test, doc, issue, or file:line I can check against the code. Reply with one, as a new comment rather than an edit, and the next review run re-checks the finding."
 
@@ -245,9 +246,9 @@ def supersedes_problems(label, finding):
 
 
 def superseded_problems(review):
-    kept = {finding.get("thread_id") for finding in review["findings"]}
+    kept = {finding["thread_id"] for finding in review["findings"] if is_thread_id(finding.get("thread_id"))}
     superseded = [thread_id for finding in review["findings"] if isinstance(finding.get("supersedes"), list)
-                  for thread_id in set(finding["supersedes"]) if is_thread_id(thread_id)]
+                  for thread_id in {item for item in finding["supersedes"] if is_thread_id(item)}]
     problems = [f"thread {thread_id} is superseded by more than one finding" for thread_id in duplicates(superseded, is_thread_id)]
     problems.extend(f"thread {thread_id} is both kept and superseded" for thread_id in sorted(kept & set(superseded)))
     return problems
@@ -581,7 +582,8 @@ def render(review, diff_text, meta):
         "ids.json": [{"finding_id": finding["finding_id"], "label": finding["label"], "tier": tier,
                       "file": finding.get("file"), "line": finding.get("line"),
                       **({"thread_id": finding["thread_id"]} if tier == "existing" else {}),
-                      **({"supersedes": finding["supersedes"]} if finding.get("supersedes") else {})} for finding, tier in routed],
+                      **({"supersedes": finding["supersedes"]} if finding.get("supersedes") and tier in THREAD_TIERS else {})}
+                     for finding, tier in routed],
         "replies.json": [{"thread_id": reply["thread_id"], "answers_comment_id": reply["answers_comment_id"], "kind": reply["kind"],
                           "body": reply_body(reply, meta["head_sha"], kept.get(reply["thread_id"]) if reply["kind"] == "correction" else None)}
                          for reply in review.get("replies") or []],
@@ -593,6 +595,12 @@ def demotions(outputs, review):
         return []
     return [f"{entry['label']} {entry['file']}:{entry['line']} falls outside every diff hunk on the post-image side (line 1 counts only when the diff adds it); re-anchor it or it posts in the body"
             for entry in outputs["ids.json"] if entry.get("line") is not None and entry["tier"] == "body"]
+
+
+def dropped_supersedes(outputs, review):
+    superseding = {computed_id(finding) for finding in review.get("findings") or [] if finding.get("supersedes")}
+    return [f"{entry['label']} {entry['finding_id']} posts in the body, so it opens no thread to supersede outdated ones; its supersedes is dropped and those threads stay open"
+            for entry in outputs["ids.json"] if entry["finding_id"] in superseding and entry["tier"] not in THREAD_TIERS]
 
 
 def size_problems(outputs):
@@ -685,7 +693,7 @@ def main(argv=None):
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 2
-    for warning in demotions(outputs, review):
+    for warning in demotions(outputs, review) + dropped_supersedes(outputs, review):
         print(warning, file=sys.stderr)
     if len(outputs["monolithic.md"]) > GITHUB_BODY_LIMIT:
         print(f"monolithic.md is over GitHub's {GITHUB_BODY_LIMIT}-character limit; a monolithic post of it would be rejected", file=sys.stderr)
