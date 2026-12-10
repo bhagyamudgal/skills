@@ -101,7 +101,7 @@ Copy `line` from GitHub only when `subjectType` is `LINE`. GitHub reports a file
 Outdated threads stay out: the code moved under them, so they no longer describe the head
 under review. Of those, a viewer-owned thread counts only when it holds an introduced finding at Moderate or above that this PR has not withdrawn. Leave out each viewer-owned thread that:
 
-- is a duplicate. Its original counts in its place, so a finding is listed once.
+- is a duplicate. Its group of matching threads counts once, through its original, when any thread in the group would count on its own, so a finding is listed once and a Moderate duplicate of a Minor original still blocks.
 - carries `<!-- review-pr:origin=pre-existing -->` in its first comment: that code predates the PR, so its thread is never this PR's to clear.
 - carries `<!-- review-pr:blocking=false -->` in its first comment, or opens with a Minor header (threads posted before the marker existed). A Minor finding never blocks, in the round that posts it or any later one. The exception is a thread whose newest viewer-owned comment carrying a `review-pr:reply ... kind=correction` marker lacks `blocking=false`: that correction promoted the finding above Minor, so the thread blocks.
 - has its newest human reply recorded in `ANSWERED_COMMENTS` as `accepted`, or matches a thread that does. `/review-pr` already withdrew that finding, even if resolving a thread failed, and the withdrawal covers its duplicates. `/review-pr`'s own reply after it does not change this. A newer human reply, or a later `correction` or `needs-pointer` answer on that thread, puts it back.

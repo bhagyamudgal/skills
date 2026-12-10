@@ -21,25 +21,25 @@ import unittest
 import review_pr_load
 import review_pr_tokens
 
-CORPUS_CEILING = 264656
+CORPUS_CEILING = 265602
 CEILINGS = {
-    "parallel-standard/round-1": (187816, 187816, 15),
-    "parallel-chunked/round-1": (189921, 189921, 15),
-    "parallel-standard/with-step6-reload": (187816, 205984, 15),
+    "parallel-standard/round-1": (194238, 194238, 15),
+    "parallel-chunked/round-1": (196343, 196343, 15),
+    "parallel-standard/with-step6-reload": (194238, 212546, 15),
 }
 DELTA_CEILINGS = {"delta_distinct": 6473, "delta_with_repeats": 6473,
                   "network": 0}
 SECURITY_DELTA_CEILINGS = {"delta_distinct": 3900, "delta_with_repeats": 3900,
                            "network": 0}
-CHUNK_REVIEWER_CEILING = (40044, 40044)
+CHUNK_REVIEWER_CEILING = (40624, 40624)
 SUBAGENT_CEILINGS = {
     "silent-failure-hunter": (0, 0),
-    "cross-cutting": (11736, 11736),
-    "security-reviewer": (15190, 15190),
+    "cross-cutting": (11977, 11977),
+    "security-reviewer": (15431, 15431),
 }
-XREPO_REVIEWER_CEILING = (42662, 42662)
+XREPO_REVIEWER_CEILING = (43242, 43242)
 PROMPT_CEILINGS = {
-    "chunk-reviewer-prompt": 14608,
+    "chunk-reviewer-prompt": 14947,
     "silent-failure-hunter-prompt": 696,
     "cross-cutting-prompt": 2105,
     "security-reviewer-prompt": 3900,

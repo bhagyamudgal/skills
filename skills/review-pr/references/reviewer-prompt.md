@@ -104,8 +104,12 @@ If true, ALSO load and follow `<SKILL_DIR>/references/schema-design-checks.md` f
    - **Schema change with no migration**: a new table, column, index, enum, or constraint
      in the schema source, in a repo that keeps migrations (find the migrations directory
      and its journal), with no migration in the diff that creates it. The `Trigger path`
-     is the deploy plus the first production read or write that touches it, cited as
-     `file:line`: the app runs against a database without it, and that call fails. Look in the diff and in the migrations directory at the
+     is the deploy plus the production call that meets the missing object, cited as
+     `file:line`. A missing table, column, enum, or enum value fails that call, and so
+     does a missing unique index or constraint that an upsert's conflict target names.
+     Any other missing constraint lets the write it should reject store a duplicate or
+     invalid row. Any other missing index only slows the query it serves: grade that by
+     the load it adds, not by the Serious anchor for a missing migration. Look in the diff and in the migrations directory at the
      head before filing. A PR description that says the migration ships separately does
      not excuse it: merging this PR alone still deploys a schema the database lacks.
    - **Cache invalidation for a new or changed write**: when the diff adds or changes a

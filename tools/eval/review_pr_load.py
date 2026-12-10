@@ -15,9 +15,9 @@ suite. Live tokens and wall time come from tools/eval/review_pr_tokens.py.
 Model assumptions the skill text leaves open (see #60 decision 6), each
 encoded in exactly one place below so a later PR can flip it and watch the
 ceilings move. Monorepo: the target has packages/ or apps/, so main loads
-repo-map.md (--no-monorepo drops it). Main never loads
-finding-output-format.md; only finding emitters (Subagent 1, Subagent 3, V3)
-do. V1/V2 report compact verdicts and load no references; V3 emits findings
+repo-map.md (--no-monorepo drops it). Main loads only the "Severity scale"
+section of finding-output-format.md, at Phase 3 step 7; finding emitters
+(Subagent 1, Subagent 3, V3) load the whole file. V1/V2 report compact verdicts and load no references; V3 emits findings
 and loads finding-output-format.md. Subagent prompts are counted by source
 file: reviewer-prompt.md is the whole Subagent 1 prompt,
 cross-cutting-prompt.md the whole Subagent 3 prompt,
@@ -39,6 +39,14 @@ REF = SKILL_DIR / "references"
 def size(name):
     path = SKILL_DIR / name if name == "SKILL.md" else REF / name
     return path.stat().st_size
+
+
+def section_size(name):
+    file_name, heading = name.split("#")
+    text = (REF / file_name).read_text(encoding="utf-8")
+    start = text.index(f"## {heading}\n")
+    end = text.find("\n## ", start + 1)
+    return len(text[start:end if end != -1 else len(text)].encode("utf-8"))
 
 
 FILES = [
@@ -71,8 +79,6 @@ FILES = [
 # exactly one place below so a later PR can flip it and watch the ceilings move.
 #  - Monorepo: the target repo has packages/ or apps/, so main loads repo-map.md.
 #    --no-monorepo drops it.
-#  - Main never loads finding-output-format.md. Only finding emitters (Subagent 1,
-#    Subagent 3, V3) do; the skill never tells main to open it.
 #  - V1/V2 report compact verdicts and load no references. V3 emits findings and
 #    loads finding-output-format.md.
 #  - Subagent prompts are counted by their source file: reviewer-prompt.md is the
@@ -90,7 +96,8 @@ MAIN_ALWAYS = [
     "repo-map.md",
 ]
 
-MAIN_IF_FINDINGS = ["false-positive-rules.md"]
+SEVERITY_SECTION = "finding-output-format.md#Severity scale"
+MAIN_IF_FINDINGS = ["false-positive-rules.md", SEVERITY_SECTION]
 MAIN_IF_CODE_CHANGE_FINDINGS = ["verification-subagents.md"]
 
 SUBAGENT_1_ALWAYS = ["reviewer-prompt.md", "finding-output-format.md"]
@@ -182,10 +189,11 @@ def network_calls(mode, chunks=1, hunter=True, linked_issues=0,
 
 def report(chunks=3, monorepo=True):
     sizes = {f: size(f) for f in FILES}
+    load_sizes = {**sizes, SEVERITY_SECTION: section_size(SEVERITY_SECTION)}
 
     def sums(loads):
-        distinct = sum(sizes[f] for f in dict.fromkeys(loads))
-        repeated = sum(sizes[f] for f in loads)
+        distinct = sum(load_sizes[f] for f in dict.fromkeys(loads))
+        repeated = sum(load_sizes[f] for f in loads)
         return distinct, repeated
 
     paths = {}

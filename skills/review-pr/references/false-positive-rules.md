@@ -112,7 +112,8 @@ rules:
           cross-account claim), for a missing-ownership or cross-account claim (a lookup keyed by id alone does not count against this)
       If any item shows the trigger cannot happen → evidence_present_drop (DROP).
       Else if the search confirms no production call site, user action, or writer reaching
-      the cited line, or no current writer that can create the data state the defect needs,
+      the cited line, or no writer, current or in an earlier version, that can have created
+      the data state the defect needs, so no deployed database can hold it already,
       whatever the Trigger path said → evidence_present (downgrade to Minor +
       note). A missing, "n/a", or latent Trigger path whose search does confirm a real path is
       corrected to that path, not downgraded.
