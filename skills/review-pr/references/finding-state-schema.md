@@ -107,7 +107,7 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
 | `updated_at` | ISO 8601 UTC | yes | Last write timestamp |
 | `last_round` | int | yes | Highest round number observed (1-indexed) |
 | `findings[].id` | string | yes | First 10 hex chars of `sha1(...)`: see ID strategy below |
-| `findings[].file` | string | yes | Repo-relative path |
+| `findings[].file` | string | yes | Repo-relative path, or `""` for a finding with no file, which `render_review.py` and `review_state.py id` hash the same way |
 | `findings[].enclosing_symbol` | string | yes | Function/class/component containing the finding |
 | `findings[].rule_class` | string | yes | 2 to 3 word slug categorizing the issue (see vocabulary below) |
 | `findings[].severity` | enum | yes | `Critical \| Serious \| Moderate \| Minor` |

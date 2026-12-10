@@ -412,6 +412,53 @@ class WriteTest(StateFileTest):
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [self.path.name])
 
 
+class MigrateIdsTest(StateFileTest):
+    def stored_findings(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))["findings"]
+
+    def test_invented_id_is_recomputed_before_the_run_reads_it(self):
+        self.store(state(findings=[finding(id="a1b2c3d4e5")]))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), [entry["id"] for entry in self.stored_findings()]),
+                         (["a1b2c3d4e5"], ["20ee1869cb"]))
+
+    def test_collision_keeps_the_more_specific_status(self):
+        self.store(state(findings=[finding(), finding(id="a1b2c3d4e5", status="resolved")]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        self.assertEqual([(entry["id"], entry["status"]) for entry in self.stored_findings()], [("20ee1869cb", "resolved")])
+
+    def test_entry_without_identity_is_dropped(self):
+        self.store(state(findings=[finding(), {"id": "S1", "status": "active"}]))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), (["S1"], 1))
+
+    def test_correct_state_is_left_untouched(self):
+        self.store(state())
+        before = self.path.read_text(encoding="utf-8")
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.read_text(encoding="utf-8")), ([], before))
+
+    def test_missing_state_writes_nothing(self):
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.exists()), ([], False))
+
+
+class NoFileFindingTest(StateFileTest):
+    def test_rendered_id_round_trips_through_write_and_id(self):
+        render_spec = importlib.util.spec_from_file_location("render_review", pathlib.Path(review_state.__file__).with_name("render_review.py"))
+        render_review = importlib.util.module_from_spec(render_spec)
+        render_spec.loader.exec_module(render_review)
+        review = json.loads(json.dumps(render_review.EXAMPLE))
+        review["findings"][0].update(file=None, line=None, enclosing_symbol="<module>", rule_class="shallow-reuse-check", severity="Minor")
+        review.update(verdict="approve", senior_approval={"approved": True, "reason": "Only a Minor note remains."})
+        self.assertEqual(render_review.validate(review), [])
+        rendered = render_review.render(review, "", {"pr": PR, "head_sha": "a" * 40, "round": 1})["ids.json"][0]["finding_id"]
+        review_state.write_state(self.path, state(findings=[finding(id=rendered, file="", enclosing_symbol="<module>", rule_class="shallow-reuse-check")]))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            review_state.main(["id", "--path", "", "--symbol", "<module>", "--rule-class", "shallow-reuse-check"])
+        self.assertEqual((self.stored_id(), out.getvalue().strip()), (rendered, rendered))
+
+    def stored_id(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))["findings"][0]["id"]
+
+
 class MainTest(StateFileTest):
     def run_main(self, *args):
         out, err = io.StringIO(), io.StringIO()

@@ -2,6 +2,7 @@
 """Number, read and write the /review-pr state file for one PR, and compute finding IDs.
 
 id prints the finding ID of one file, enclosing symbol and rule class, as finding-state-schema.md defines it.
+migrate-ids recomputes every stored finding ID that is not the hash of its identity fields, merging collisions, before a run reads the state.
 round prints CURRENT_ROUND, one past the highest round the viewer posted on the PR or recorded in the state file.
 read prints the state as JSON, converting a legacy YAML state file on every read until write saves JSON.
 write validates a new state and, holding a lock on the state directory, replaces the file atomically, refusing to lower last_round, drop a stored finding or top-level block, or name another PR.
@@ -21,6 +22,7 @@ import sys
 import tempfile
 
 STATUSES = ["active", "resolved", "dismissed", "wontfix", "regression"]
+STATUS_RANK = {"resolved": 0, "dismissed": 1, "wontfix": 1, "regression": 2, "active": 2}
 IDENTITY_FIELDS = ["file", "enclosing_symbol", "rule_class"]
 RUN_MARKER_ROUND = re.compile(r"review-pr:run [^>]*round=([0-9]{1,6})(?![0-9])")
 REPO_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -197,11 +199,15 @@ def read_state(path, repo, pr):
     return stored
 
 
+def is_identity_value(field, value):
+    return isinstance(value, str) and (field == "file" or value.strip() != "")
+
+
 def finding_problems(index, finding):
     label = f"findings[{index}]"
     if not isinstance(finding, dict):
         return [f"{label} must be an object"]
-    problems = [f"{label}.{field} is required" for field in IDENTITY_FIELDS if not isinstance(finding.get(field), str) or not finding[field].strip()]
+    problems = [f"{label}.{field} is required" for field in IDENTITY_FIELDS if not is_identity_value(field, finding.get(field))]
     if not isinstance(finding.get("id"), str) or not re.fullmatch(r"[0-9a-f]{10}", finding["id"]):
         problems.append(f"{label}.id must be the 10-hex finding ID from finding-state-schema.md, not a label like S1")
     elif not problems and finding["id"] != (expected := finding_id(*(finding[field] for field in IDENTITY_FIELDS))):
@@ -310,6 +316,35 @@ def write_state(path, state, drops=()):
         replace_atomically(path, state)
 
 
+def has_identity(finding):
+    return isinstance(finding, dict) and all(is_identity_value(field, finding.get(field)) for field in IDENTITY_FIELDS)
+
+
+def merge_by_computed_id(findings):
+    merged = {}
+    for finding in findings:
+        computed = {**finding, "id": finding_id(*(finding[field] for field in IDENTITY_FIELDS))}
+        kept = merged.get(computed["id"])
+        if kept is None or STATUS_RANK.get(computed.get("status"), 3) < STATUS_RANK.get(kept.get("status"), 3):
+            merged[computed["id"]] = computed
+    return list(merged.values())
+
+
+def migrate_ids(path, repo, pr):
+    if load_stored(path) is None:
+        return []
+    state = read_state(path, repo, pr)
+    findings = state["findings"]
+    malformed = [finding for finding in findings if not has_identity(finding)]
+    migrated = merge_by_computed_id([finding for finding in findings if has_identity(finding)])
+    old_ids = [str(finding.get("id")) for finding in findings if isinstance(finding, dict)]
+    if not malformed and [finding["id"] for finding in migrated] == old_ids:
+        return []
+    drops = sorted(set(old_ids) - {finding["id"] for finding in migrated})
+    write_state(path, {**state, "findings": migrated}, drops)
+    return drops
+
+
 def current_round(path, repo, pr):
     return max(highest_posted_round(repo, pr), read_state(path, repo, pr)["last_round"]) + 1
 
@@ -328,6 +363,9 @@ def run(args):
     path = pathlib.Path(args.file)
     if args.command == "round":
         print(current_round(path, args.repo, args.pr))
+    elif args.command == "migrate-ids":
+        for old_id in migrate_ids(path, args.repo, args.pr):
+            print(f"recomputed or dropped stored finding id {old_id}", file=sys.stderr)
     elif args.command == "read":
         print(json.dumps(read_state(path, args.repo, args.pr), ensure_ascii=False, indent=2))
     else:
@@ -341,7 +379,7 @@ def main(argv=None):
     identity.add_argument("--path", required=True, help="the finding's repo-relative file")
     identity.add_argument("--symbol", required=True, help="its enclosing symbol, or <module>")
     identity.add_argument("--rule-class", required=True, help="its rule_class slug")
-    for name in ["round", "read"]:
+    for name in ["round", "migrate-ids", "read"]:
         command = commands.add_parser(name)
         command.add_argument("--repo", required=True, help="<owner>/<name>")
         command.add_argument("--pr", type=int, required=True, help="PR number")
