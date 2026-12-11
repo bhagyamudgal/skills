@@ -190,7 +190,7 @@ One id, not a list: the single *nearest* cause. When several closed findings cou
 id = sha1(f"{file}::{enclosing_symbol}::{rule_class}").hexdigest()[:10]
 ```
 
-Never write an ID by hand: a model cannot compute SHA-1, and an invented one (`a1b2c3d4e5`) matches nothing next round. Compute it with `python3 "${CLAUDE_SKILL_DIR:?}/scripts/review_state.py" id --path <file> --symbol <enclosing_symbol> --rule-class <rule_class>`, using an empty `--path` for a finding with no file. `render_review.py` computes the same ID for every finding it renders, rejects an input `finding_id` that differs, and writes the computed one to `ids.json`; `review_state.py write` rejects a state entry whose `id` differs.
+Never write an ID by hand: a model cannot compute SHA-1, and an invented one (`a1b2c3d4e5`) matches nothing next round. Compute it with `python3 "${CLAUDE_SKILL_DIR:?}/scripts/review_state.py" id --path "$file" --symbol "$enclosing_symbol" --rule-class "$rule_class"`, quoting each value and passing `--path ""` for a finding with no file. `render_review.py` computes the same ID for every finding it renders, rejects an input `finding_id` that differs, and writes the computed one to `ids.json`; `review_state.py write` rejects a state entry whose `id` differs.
 
 ### Why this combination
 
