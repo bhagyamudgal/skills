@@ -222,7 +222,7 @@ def finding_problems(index, finding):
     return problems
 
 
-def state_problems(state):
+def state_problems(state, minimum_round=1):
     if not isinstance(state, dict):
         return ["the state must be one JSON object"]
     problems = []
@@ -230,8 +230,8 @@ def state_problems(state):
         problems.append("pr must be the PR number")
     if not isinstance(state.get("repo"), str) or not REPO_NAME.fullmatch(state["repo"]):
         problems.append("repo must be <owner>/<name>")
-    if not is_count(state.get("last_round"), 1):
-        problems.append("last_round must be the round this run posted, at least 1")
+    if not is_count(state.get("last_round"), minimum_round):
+        problems.append(f"last_round must be the round this run posted, at least {minimum_round}")
     findings = state.get("findings")
     if not isinstance(findings, list):
         return problems + ["findings must be a list"]
@@ -354,6 +354,7 @@ def is_site_list(value):
 
 def merge_by_computed_id(findings):
     merged = {}
+    thread_ids = {}
     for finding in findings:
         computed = {**finding, "id": identity_id(finding)}
         kept = merged.get(computed["id"])
@@ -361,27 +362,31 @@ def merge_by_computed_id(findings):
             raise StateError(f"stored finding {finding.get('id')} collides with {computed['id']}, and one of them has class_sites "
                              f"that is not a list of {{site, handled}} entries, so they cannot merge; {STOP_ADVICE}")
         merged[computed["id"]] = computed if kept is None else merge_entries(kept, computed)
-    return list(merged.values())
+        if isinstance(finding.get("github_thread_id"), str):
+            thread_ids.setdefault(computed["id"], set()).add(finding["github_thread_id"])
+    dropped_threads = [(thread_id, kept_id) for kept_id, threads in thread_ids.items()
+                       for thread_id in sorted(threads) if thread_id != merged[kept_id].get("github_thread_id")]
+    return list(merged.values()), dropped_threads
 
 
 def migrate_ids(path, repo, pr):
     with state_directory_lock(path):
         if load_stored(path) is None:
-            return []
+            return [], []
         state = {"pr": pr, "repo": repo, **read_state(path, repo, pr)}
         findings = state["findings"]
         malformed = [finding for finding in findings if not has_identity(finding)]
-        migrated = merge_by_computed_id([finding for finding in findings if has_identity(finding)])
-        old_ids = [str(finding.get("id")) for finding in findings if isinstance(finding, dict)]
+        migrated, dropped_threads = merge_by_computed_id([finding for finding in findings if has_identity(finding)])
+        old_ids = [str(finding["id"]) for finding in findings if isinstance(finding, dict) and finding.get("id") is not None]
         if not malformed and [finding["id"] for finding in migrated] == old_ids:
-            return []
+            return [], []
         drops = sorted(set(old_ids) - {finding["id"] for finding in migrated})
         new_state = {**state, "findings": migrated}
-        problems = state_problems(new_state)
+        problems = state_problems(new_state, minimum_round=0)
         if problems:
             raise StateError("\n".join(problems))
         write_locked(path, new_state, drops)
-        return drops
+        return drops, dropped_threads
 
 
 def current_round(path, repo, pr):
@@ -403,8 +408,11 @@ def run(args):
     if args.command == "round":
         print(current_round(path, args.repo, args.pr))
     elif args.command == "migrate-ids":
-        for old_id in migrate_ids(path, args.repo, args.pr):
+        drops, dropped_threads = migrate_ids(path, args.repo, args.pr)
+        for old_id in drops:
             print(f"recomputed or dropped stored finding id {old_id}", file=sys.stderr)
+        for thread_id, kept_id in dropped_threads:
+            print(f"merged into {kept_id}, which no longer names thread {thread_id}", file=sys.stderr)
     elif args.command == "read":
         print(json.dumps(read_state(path, args.repo, args.pr), ensure_ascii=False, indent=2))
     else:

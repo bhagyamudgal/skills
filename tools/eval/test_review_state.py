@@ -419,7 +419,7 @@ class MigrateIdsTest(StateFileTest):
     def test_invented_id_is_recomputed_before_the_run_reads_it(self):
         self.store(state(findings=[finding(id="a1b2c3d4e5")]))
         self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), [entry["id"] for entry in self.stored_findings()]),
-                         (["a1b2c3d4e5"], ["20ee1869cb"]))
+                         ((["a1b2c3d4e5"], []), ["20ee1869cb"]))
 
     def test_collision_keeps_the_more_specific_status(self):
         self.store(state(findings=[finding(), finding(id="a1b2c3d4e5", status="resolved")]))
@@ -439,7 +439,7 @@ class MigrateIdsTest(StateFileTest):
 
     def test_entry_without_identity_is_dropped(self):
         self.store(state(findings=[finding(), {"id": "S1", "status": "active"}]))
-        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), (["S1"], 1))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), ((["S1"], []), 1))
 
     def test_collision_with_malformed_class_sites_fails_closed(self):
         self.store(state(findings=[finding(class_sites="src/upsert.ts::upsertBundle"), finding(id="a1b2c3d4e5", class_sites=[])]))
@@ -472,15 +472,37 @@ class MigrateIdsTest(StateFileTest):
         self.store(state(findings=[finding(id="a1b2c3d4e5"), finding(id="b2c3d4e5f6", file="src/pdf.ts")]))
         os.close(directory)
         migration.join(5)
-        self.assertEqual((was_waiting, outcome, len(self.stored_findings())), (True, [["a1b2c3d4e5", "b2c3d4e5f6"]], 2))
+        self.assertEqual((was_waiting, outcome, [entry["id"] for entry in self.stored_findings()]),
+                         (True, [(["a1b2c3d4e5", "b2c3d4e5f6"], [])], ["20ee1869cb", review_state.finding_id("src/pdf.ts", "upsertBundle", "silent-failure")]))
 
     def test_correct_state_is_left_untouched(self):
         self.store(state())
         before = self.path.read_text(encoding="utf-8")
-        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.read_text(encoding="utf-8")), ([], before))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.read_text(encoding="utf-8")), (([], []), before))
 
     def test_missing_state_writes_nothing(self):
-        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.exists()), ([], False))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.exists()), (([], []), False))
+
+    def test_stored_finding_without_an_id_records_no_phantom_drop(self):
+        without_id = finding(file="src/pdf.ts")
+        del without_id["id"]
+        self.store(state(findings=[finding(), without_id]))
+        self.assertEqual(review_state.migrate_ids(self.path, REPO, PR), ([], []))
+
+    def test_round_zero_state_still_migrates(self):
+        self.store(state(last_round=0, findings=[finding(id="a1b2c3d4e5")]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["last_round"], saved["findings"][0]["id"]), (0, "20ee1869cb"))
+
+    def test_collision_reports_the_thread_id_it_drops(self):
+        self.store(state(findings=[finding(github_thread_id="PRRT_kept"), finding(id="a1b2c3d4e5", github_thread_id="PRRT_dropped")]))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.stored_findings()[0]["github_thread_id"]),
+                         ((["a1b2c3d4e5"], [("PRRT_dropped", "20ee1869cb")]), "PRRT_kept"))
+
+    def test_non_string_thread_id_is_not_reported_as_dropped(self):
+        self.store(state(findings=[finding(github_thread_id=["PRRT_x"]), finding(id="a1b2c3d4e5", github_thread_id="PRRT_other")]))
+        self.assertEqual(review_state.migrate_ids(self.path, REPO, PR), (["a1b2c3d4e5"], [("PRRT_other", "20ee1869cb")]))
 
 
 class NoFileFindingTest(StateFileTest):
