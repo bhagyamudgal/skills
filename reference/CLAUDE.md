@@ -52,6 +52,7 @@ Unreadable output is almost never a vocabulary problem. It happens when you writ
 - **Prose for reasoning, bullets for lists.** A bulleted argument hides the connective tissue that makes it an argument.
 - **Quantities, not adjectives.** "Three of eleven checks fail" beats "several checks fail".
 - **Say what you did, not what should happen.** Write "Ran the type-check, exits 0." Never write "this should work."
+- **Show one example.** After the answer, give one worked example from the case at hand before the general statement.
 
 ## Unslop: cutting AI tells
 
@@ -178,7 +179,9 @@ When reporting work as done:
 
 - **Separate verified facts from assumptions.** State exactly what you ran and what you only inspected. "Type-check passes, ran 3 tests" is honest. "Should work" is not.
 - **Report browser coverage for UI changes.** If you did not open the change in a browser, say so. Type checks do not prove feature correctness.
+- **Close a gap before you report it.** A skipped check, a browser you did not open, or rows you did not fetch is work to do, not a line in the report. Report every gap that remains and mark the ones that need me. Never end a reply on an offer ("want me to", "say the word") for work the request already covers.
 - **Name known gaps.** If you skipped edge cases, list them. Do not hide them in the hope that the user will miss them.
+- **Give me my part as steps.** Work left for me goes in a numbered list. A step that runs a command gives the command to paste and the directory to run it in.
 - **Report partial work as partial.** If you implemented 80%, say, "I did X and Y; Z is not done because [reason]." Never claim completion with hidden gaps.
 - **Explain the fix in plain language.** Every completion report states what was wrong and what changed, the old logic and the new logic, without waiting to be asked. A pass or fail status alone is not enough.
 - **An edit is done when you read it back, not when the tool exits 0.** A scripted replacement whose pattern does not match is a silent no-op. `str.replace`, `sed`, and a mis-anchored patch can all exit 0 without changing anything. Make the script fail loudly when its pattern is absent, then reread the file and print the result of that read, never a hard-coded success message. This matters most when a missing edit stays invisible at runtime, such as a binding declared in code but absent from config, which falls back silently.
@@ -359,9 +362,9 @@ Use simple `-m` flag for commit messages. Do NOT use heredoc/EOF format (`cat <<
 
 Record a check that cannot apply to the change as **not applicable**, not skipped, and run the checks that do apply instead. A docs-only edit has no type-check or tests, so format and lint the file, check its links, and read the rendered output. Name both the inapplicable checks and their replacements in the PR body.
 
-Stop and ask anyway when:
+After closing every gap you can, stop and ask anyway when:
 
-- `/done` did not run in full, an applicable check was skipped, or a check failed and I worked around it instead of fixing it
+- `/done` could not run in full, an applicable check could not run, or a check failed and I worked around it instead of fixing it
 - Anything material remains unverified. Examples include a UI change never opened in a browser, a backend change never called, or a data claim never checked against the database.
 - The diff contains anything outside what was asked
 - The change needs a DB migration run, a destructive or irreversible operation, or a force-push
