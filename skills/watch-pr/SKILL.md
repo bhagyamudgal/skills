@@ -70,7 +70,7 @@ When a delegate stops without finishing, go to step 6 with its report. That cove
 
 On `DIRTY`, the branch conflicts with its base. The base is the PR's `baseRefName`, which may be `dev` or another branch, not always `main`.
 
-1. Run `refresh-drizzle-migration`'s step 1 in full, its config discovery and head-migration listing, against the freshly fetched base. When the head carries a Drizzle migration, stop and hand back, because regenerating it needs the user's per-run permission.
+1. Run `refresh-drizzle-migration`'s step 1 in full, its config discovery and head-migration listing, against the freshly fetched base. When the head carries a Drizzle migration, invoke `refresh-drizzle-migration` on the PR URL while at least 1 push remains, and skip items 2 and 4. It merges the base, regenerates the migration, runs `done`, and pushes behind its own preflight. The global rules allow a command that only writes migration files without asking. When it stops to ask or cannot finish, stop and hand back with its report.
 2. Otherwise invoke `resolving-merge-conflicts` on the PR URL. It merges the base, runs `done`, and commits. Never rebase, because rebasing a published branch rewrites its history.
 3. When it cannot resolve every hunk cleanly, or stops to ask, stop and hand back with its ledger.
 4. It does not push. Push the merge commit the way `fix-ci` step 7 does, with its preflight, plain push and read-back, using the step 1 bindings.
@@ -86,7 +86,7 @@ The stop reasons are:
 - **Clean.** Before reporting it, read `headRefOid` once more. When it moved, run another round instead. List every held-open thread with the reason its report gave.
 - **Only questions left.** Batch every parked question into this one handback.
 - **A bot said it will not review the head.**
-- **A delegate stopped**, or a Drizzle migration blocked the merge.
+- **A delegate stopped.**
 - **Budget spent.** 5 pushes, or too few left for the next delegate, whatever is still open.
 
 A report does not end the watch. On Clean, Only questions left, and a bot that will not review, leave the watch on. The PR still waits on review by people and on the merge, so this report is not the handback a host means when it says to unwatch before handing back. A later review, comment, conflict or the merge wakes the thread, and step 3 runs again with the same starting head, watch start, handled review IDs and push budget. When that round reaches the same stop reason on the same head with the same open items as the last report, print one line naming what changed and the new state line, and do not resume `done` again.
@@ -100,7 +100,7 @@ On clean, print the report first, because `done`'s readiness card quotes its sto
 Chat only, in this order:
 
 1. The stop reason, the head SHA, the starting head, the watch start, the PR link, and whether the watch is still on.
-2. One line per round: what triggered it, the review IDs it handled, what was fixed, and the commit SHA it pushed, or `no push`.
+2. One line per round: what triggered it, the review IDs it handled, what was fixed, the commit SHA it pushed, or `no push`, and any database warning a `refresh-drizzle-migration` run reported.
 3. Every thread closed without a code change, dismissed or deferred, with its link and reason, every reply a `User` account other than the watch's own left in a resolved thread after the watch start, and every pre-watch review with a body that rule 3 counted as handled.
 4. Parked questions, one per line with its thread link.
 5. A `BEHIND` note when the branch trails its base, and the final check state with run links.
