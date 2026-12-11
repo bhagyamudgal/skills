@@ -296,8 +296,10 @@ export async function POST(req: Request) {
 ## 7. Database
 
 **Use the query builder, not raw SQL.** Raw SQL only where the builder genuinely
-cannot express the query. **Schema commands (`db:push`, `db:migrate`,
-`db:generate`) need per-run permission. Propose the command and wait.**
+cannot express the query. **Commands that change a database's schema
+(`db:push`, `db:migrate`) need per-run permission. Propose the command and
+wait. A command that only writes migration files, such as `drizzle-kit
+generate`, needs none.**
 
 **Every table carries the same base columns; related writes go in a transaction;
 soft-deleted rows are filtered in the service (`isNull(patients.deletedAt)`).**

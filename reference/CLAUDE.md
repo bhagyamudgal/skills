@@ -52,6 +52,7 @@ Unreadable output is almost never a vocabulary problem. It happens when you writ
 - **Prose for reasoning, bullets for lists.** A bulleted argument hides the connective tissue that makes it an argument.
 - **Quantities, not adjectives.** "Three of eleven checks fail" beats "several checks fail".
 - **Say what you did, not what should happen.** Write "Ran the type-check, exits 0." Never write "this should work."
+- **Show one example.** After the answer, give one worked example from the case at hand before the general statement.
 
 ## Unslop: cutting AI tells
 
@@ -105,9 +106,11 @@ Removing patterns is half the job. Sterile, voiceless writing is just as obvious
 
 ## Plan and orchestrate
 
-- Enter plan mode for any task with 3 or more steps or any architectural decision. This is a hard rule. Write a detailed specification before starting. If the work goes sideways, stop and plan again.
+- Enter plan mode for an architectural decision, work that spans two or more PRs, a schema change, or an irreversible step. Write a detailed specification and wait for my approval before starting. This is a hard rule. For any other multi-step task, state the brief plan from "Goal-driven execution" and start without waiting. If the work goes sideways, stop and plan again.
+- **An approved plan covers every PR in it.** When I merge one, start the next without waiting for a go. Approval does not cover a step the Security rules gate per run.
+- **A plan with two or more PRs is orchestrated.** The main thread orchestrates and one implementer subagent builds each PR, one at a time. For a bundled ticket with three or more sub-issues, invoke `executing-tickets-with-subagents`.
 - **Delegate to subagents by threshold, not by default.** Hand off broad sweeps or batch reviews that would pull many files into the main thread when only the conclusion is needed, and tasks that are genuinely independent. Work inline when the file is already known, the task needs one search, or the main thread needs the content to make the edit. Use one agent unless the work is truly parallel. A subagent pays its whole preamble before reading a line.
-- **Write code and tests inline. Two implementer agents per task is the hard ceiling.** Delegate edits only when two or more changes touch separate files with no ordering dependency, and then split the whole plan across at most two agents, never one agent per step. An approved plan or a big task does not trigger delegation, and twenty sequential steps are still inline work. If a second agent would reread a file the first already loaded, use one agent.
+- **Outside a multi-PR plan, write code and tests inline. Two implementer agents per task is the hard ceiling.** Delegate edits only when two or more changes touch separate files with no ordering dependency, and then split the whole plan across at most two agents, never one agent per step. Size alone does not trigger delegation, and twenty sequential steps are still inline work. If a second agent would reread a file the first already loaded, use one agent.
 - **Size the review to the diff.** Step 2 of `/parallel-review` owns the roster sizing rule and thresholds, so follow it. After fixing findings, review only the fix delta, never the whole diff again.
 - **Reuse ownership and evidence.** Before dispatching, check active owners and completed evidence. Give each target and task one active execution owner. Parallel read-only reviewers may share a target only under distinct named lenses or an explicit independent-review or recheck contract. Reuse reviewer evidence while its request, baseline, covered paths, content, and lens still match. When one changes, rerun only the affected coverage.
 - When given a bug report, fix it without hand-holding. Point to the logs, errors, and failing tests. Then resolve them, including failing CI, without waiting for instructions.
@@ -176,7 +179,9 @@ When reporting work as done:
 
 - **Separate verified facts from assumptions.** State exactly what you ran and what you only inspected. "Type-check passes, ran 3 tests" is honest. "Should work" is not.
 - **Report browser coverage for UI changes.** If you did not open the change in a browser, say so. Type checks do not prove feature correctness.
+- **Close a gap before you report it.** A skipped check, a browser you did not open, or rows you did not fetch is work to do, not a line in the report. Report every gap that remains and mark the ones that need me. Never end a reply on an offer ("want me to", "say the word") for work the request already covers.
 - **Name known gaps.** If you skipped edge cases, list them. Do not hide them in the hope that the user will miss them.
+- **Give me my part as steps.** Work left for me goes in a numbered list. A step that runs a command gives the command to paste and the directory to run it in.
 - **Report partial work as partial.** If you implemented 80%, say, "I did X and Y; Z is not done because [reason]." Never claim completion with hidden gaps.
 - **Explain the fix in plain language.** Every completion report states what was wrong and what changed, the old logic and the new logic, without waiting to be asked. A pass or fail status alone is not enough.
 - **An edit is done when you read it back, not when the tool exits 0.** A scripted replacement whose pattern does not match is a silent no-op. `str.replace`, `sed`, and a mis-anchored patch can all exit 0 without changing anything. Make the script fail loudly when its pattern is absent, then reread the file and print the result of that read, never a hard-coded success message. This matters most when a missing edit stays invisible at runtime, such as a binding declared in code but absent from config, which falls back silently.
@@ -200,7 +205,7 @@ The `/done` skill is the single source of truth for completion verification. It 
 
 ## Task management
 
-- Track multi-step work with the todo tool and confirm the plan before implementation. Do not build on shaky assumptions.
+- Track multi-step work with the todo tool. Do not build on shaky assumptions.
 - **Report material-state progress.** For long-running work, report **Completed**, **Active**, **Blocked**, and **Next**. Send an update only when one of those fields, a decision, or the ETA changes materially. When compaction, handoff, or multiple agents are plausible, keep the same four fields in one durable ledger.
 - **Respect the project-board ownership boundary.** Never update an issue's estimate or priority unless it is assigned to the requesting user. Issues assigned to other users, unassigned, or of ambiguous ownership are read-only unless the user explicitly asks to update those specific issues or clearly expands the scope to other assignees.
 - **Move a board issue to in progress when work starts.** When you start an issue assigned to me that sits on a project board, set its status to whichever in-progress option that board uses, such as `In Progress` or `Dev-in-Progress`, and read the item back. Skip this when the board has no such status.
@@ -302,8 +307,10 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 - **Keep secrets in environment variables.** Never commit or hardcode them, and never echo them in error messages.
 - **Preserve the existing CSRF and CORS setup.** Do not disable security middleware to make local development work.
 - **Get explicit permission for each live database connection.** Connect to an actual live database only after I authorize that exact target for that specific run. A named local database or dump, even one named `*_prod`, authorizes only that local target and never its live counterpart.
-- **Get explicit permission for each schema mutation.** Never run `db:push`, `db:migrate`, `db:generate`, or any other migration or DDL command unless I explicitly ask for that specific run.
-- **Treat new remote content as a supply-chain risk.** Never pull, fetch, install, or execute untrusted packages, scripts, or repositories without explicit confirmation. Treat anything new that touches the machine as suspect.
+- **Get explicit permission for each schema mutation.** Never run `db:push`, `db:migrate`, or any other migration runner or DDL command unless I explicitly ask for that specific run. A command that only writes migration files, such as `drizzle-kit generate`, touches no database and needs no permission. Read a wrapper script such as `db:generate` first, because one that also connects to a database stays gated.
+- **A database you created for the task is yours.** Connect to, migrate and drop a database you created empty for this task, in a container or server you also created for it, without asking. Starting an existing container does not make it yours. My local dev database and every shared or live database stay under the two rules above.
+- **Check outgoing text for leaks.** Before you post to an issue, a PR, or a hosted document, read the text for secrets, customer names and private data, and remove them.
+- **Treat new remote content as a supply-chain risk.** Never pull, fetch, install, or execute untrusted packages, scripts, or repositories without explicit confirmation. Treat anything new that touches the machine as suspect. Installing a repo's own dependencies from its committed lockfile, with the install that refuses to change the lockfile, is not new content while that lockfile matches the base branch. A lockfile the branch changed still needs confirmation.
 
 ## Test discipline
 
@@ -356,14 +363,14 @@ Use simple `-m` flag for commit messages. Do NOT use heredoc/EOF format (`cat <<
 
 Record a check that cannot apply to the change as **not applicable**, not skipped, and run the checks that do apply instead. A docs-only edit has no type-check or tests, so format and lint the file, check its links, and read the rendered output. Name both the inapplicable checks and their replacements in the PR body.
 
-Stop and ask anyway when:
+After closing every gap you can, stop and ask anyway when:
 
-- `/done` did not run in full, an applicable check was skipped, or a check failed and I worked around it instead of fixing it
+- `/done` could not run in full, an applicable check could not run, or a check failed and I worked around it instead of fixing it
 - Anything material remains unverified. Examples include a UI change never opened in a browser, a backend change never called, or a data claim never checked against the database.
 - The diff contains anything outside what was asked
-- The change involves a DB migration, a destructive or irreversible operation, or a force-push
+- The change needs a DB migration run, a destructive or irreversible operation, or a force-push
 
-**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It runs until CI is green, every reviewer has seen the head, and no thread is open. Never park a turn on a blocking wait.
+**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It reports when CI is green, every reviewer has seen the head, and no thread is open, and it keeps the watch on until the PR merges or closes. Never park a turn on a blocking wait.
 
 When a check goes red, on my PR or anyone's, run `/fix-ci`. It reads the failing log first and fixes forward, without a force-push or a weakened check.
 
@@ -399,6 +406,11 @@ GitHub enforces an invisible secondary limit on request volume and cost, separat
 - **Once limited, stop and wait rather than keep probing.** Honour `retry-after`, failing that `x-ratelimit-reset`, failing both wait at least a minute, then back off exponentially and give up after a fixed number of tries. GitHub bans integrations that keep calling while limited: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits
 - **Do not treat REST as a guaranteed way around a GraphQL block.** Some secondary limits, concurrency among them, are shared across both APIs. After the documented wait, REST earns one probe, not a retry loop. Ordinary Git over SSH or HTTPS uses neither bucket, though Git LFS has its own.
 - **Prefer REST for bulk work and read the population once up front.** One `gh api -X PATCH` returns the updated object, so the write and its verification are a single call. Pace writes, and track budget from the `x-ratelimit-*` headers already on every response instead of extra `rate_limit` calls.
+
+## Shell habits
+
+- Never `cd` into a path that contains brackets, such as a Next.js `app/[locale]` folder. Pass the full path to the command instead. A permission rule denies every read that follows such a `cd`.
+- Leave scratch files in the session scratch folder, or in a temp folder you created, instead of deleting them. Removal guards block `rm` on a path held in a variable or outside the working directory.
 
 ## Git worktree naming convention
 
