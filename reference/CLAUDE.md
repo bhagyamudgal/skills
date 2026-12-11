@@ -370,7 +370,7 @@ After closing every gap you can, stop and ask anyway when:
 - The diff contains anything outside what was asked
 - The change needs a DB migration run, a destructive or irreversible operation, or a force-push
 
-**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It runs until CI is green, every reviewer has seen the head, and no thread is open. Never park a turn on a blocking wait.
+**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It reports when CI is green, every reviewer has seen the head, and no thread is open, and it keeps the watch on until the PR merges or closes. Never park a turn on a blocking wait.
 
 When a check goes red, on my PR or anyone's, run `/fix-ci`. It reads the failing log first and fixes forward, without a force-push or a weakened check.
 
