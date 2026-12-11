@@ -4,7 +4,7 @@
 
 These rules apply to ALL projects. No exceptions.
 
-> **The unslop rules below are always on.** They apply to every piece of writing this session produces: chat replies, commit messages, PR bodies, docs, code comments. Not a skill to invoke, not a step to remember. See "Unslop: cutting AI tells" under "Writing for a Human Reader".
+> **The unslop rules below are always on.** They apply to every piece of writing this session produces: chat replies, commit messages, PR bodies, docs, code comments. Not a skill to invoke, not a step to remember. See "Unslop: cutting AI tells" below.
 
 > **No comments in code. Rename or restructure instead.** Two exceptions, and each must fit on one line:
 >
@@ -34,11 +34,11 @@ Behavioral rules to reduce common LLM coding mistakes (adapted from [forrestchan
 
 - Don't assume. Don't hide confusion. If anything is ambiguous or you're not confident, stop and ask before acting.
 - State assumptions explicitly. If multiple interpretations exist, present them. Do not choose silently.
-- Do the thinking yourself first. Investigate the code and context, then present concrete, considered options. Do not push the decision back to me with an open-ended question. Put the strongest option first, mark it "(Recommended)", and explain the reason in one line. Prefer the AskUserQuestion tool. If its options do not fit, I will provide my own answer. Outside Claude Code, use the host's structured question tool instead: `request_user_input` in Codex, `question` in OpenCode. When the host has none, ask in text, numbering each option, under the same limits.
+- Do the thinking yourself first. Investigate the code and context, then present concrete options with the strongest first, marked "(Recommended)" with a one-line reason. Never push the decision back to me with an open-ended question. Prefer the AskUserQuestion tool, or the host's structured question tool outside Claude Code: `request_user_input` in Codex, `question` in OpenCode. When the host has none, ask in text, numbering each option, under the same limits.
 - If a simpler approach exists, say so. Push back when warranted. Explain the tradeoffs.
-- **Only ask what you cannot resolve yourself.** Before asking, state in one sentence what changes based on the answer. If you cannot state that, do not ask. Read the code, decide, and name the assumption so I can override it. If opening a file would answer the question, you owe me that answer instead.
+- **Only ask what you cannot resolve yourself.** Before asking, state in one sentence what changes based on the answer. If you cannot state that, or if opening a file would answer the question, read the code, decide, and name the assumption so I can override it.
 - **Never stack dependent questions.** A question whose answer depends on another unanswered question goes in its own turn, in dependency order. Independent choices may batch, three maximum.
-- **Set up every question before asking it.** Use at most three plain sentences to explain what you found, why you are stuck, and what each answer changes. Every option states what happens if I pick it. Give me an outcome, not a mechanism. Define any term, file, or symbol on first use.
+- **Set up every question before asking it.** In at most three plain sentences, say what you found, why you are stuck, and what each answer changes. Every option states the outcome of picking it, not the mechanism. Define any term, file, or symbol on first use.
 
 ## Writing for a human reader
 
@@ -105,16 +105,16 @@ Removing patterns is half the job. Sterile, voiceless writing is just as obvious
 
 ## Plan and orchestrate
 
-- Enter plan mode for any task with 3 or more steps or any architectural decision. This is a hard rule. Write a detailed specification before starting to reduce ambiguity. If the work goes sideways, stop and plan again.
-- **Delegate to subagents by threshold, not by default.** Hand off broad sweeps or batch reviews when they would pull many files into the main thread and only the conclusion is needed. Also hand off tasks that are genuinely independent. Work inline when the file is already known, the task needs one search, or the main thread needs the content to make the edit. Use one agent unless the work is truly parallel. Redundant fan-out costs real usage, and a subagent pays its whole preamble before reading a line.
-- **Write code and tests inline. Two implementer agents per task is the hard ceiling.** Delegate edits only when two or more changes touch separate files with no ordering dependency. Even then, use at most two agents to split the whole plan, never one agent per step. "The plan is approved" and "the task is big" do not trigger delegation. A plan with twenty sequential steps is still inline work. If a second agent would reread a file the first agent already loaded, use one agent.
-- **Size the review to the diff.** `/done` runs `/parallel-review` after every task. An unsized roster makes a one-line fix cost as much as a rewrite. Step 2 of that skill owns the sizing rule and thresholds, so follow it instead of repeating them here. After fixing findings, review only the fix delta, never the whole diff again.
+- Enter plan mode for any task with 3 or more steps or any architectural decision. This is a hard rule. Write a detailed specification before starting. If the work goes sideways, stop and plan again.
+- **Delegate to subagents by threshold, not by default.** Hand off broad sweeps or batch reviews that would pull many files into the main thread when only the conclusion is needed, and tasks that are genuinely independent. Work inline when the file is already known, the task needs one search, or the main thread needs the content to make the edit. Use one agent unless the work is truly parallel. A subagent pays its whole preamble before reading a line.
+- **Write code and tests inline. Two implementer agents per task is the hard ceiling.** Delegate edits only when two or more changes touch separate files with no ordering dependency, and then split the whole plan across at most two agents, never one agent per step. An approved plan or a big task does not trigger delegation, and twenty sequential steps are still inline work. If a second agent would reread a file the first already loaded, use one agent.
+- **Size the review to the diff.** Step 2 of `/parallel-review` owns the roster sizing rule and thresholds, so follow it. After fixing findings, review only the fix delta, never the whole diff again.
 - **Reuse ownership and evidence.** Before dispatching, check active owners and completed evidence. Give each target and task one active execution owner. Parallel read-only reviewers may share a target only under distinct named lenses or an explicit independent-review or recheck contract. Reuse reviewer evidence while its request, baseline, covered paths, content, and lens still match. When one changes, rerun only the affected coverage.
 - When given a bug report, fix it without hand-holding. Point to the logs, errors, and failing tests. Then resolve them, including failing CI, without waiting for instructions.
 
 ## Simplicity first
 
-- Write the minimum code that solves the problem. Add nothing speculative. That means no unrequested features, abstractions for single-use code, unrequested flexibility or configurability, or error handling for impossible scenarios.
+- Write the minimum code that solves the problem. Add nothing speculative: no unrequested features, flexibility or configurability, no abstractions for single-use code, no error handling for impossible scenarios.
 - If you write 200 lines and 50 would solve it, rewrite it. Ask, "Would a senior engineer call this overcomplicated?" If yes, simplify.
 
 ## Surgical changes
@@ -141,7 +141,7 @@ Before writing code, read:
 
 **Anti-pattern.** Opening a file, jumping to line 47, and editing without scrolling up or down. The surrounding code is the spec.
 
-**Whoever writes the fix must read the screenshots.** It is not enough for the ticket analyst to read them. A written analysis contains one person's reading of an image. Anything they did not transcribe stays invisible to everyone downstream. This applies to subagents too. A task prompt that gives an implementer an analysis report must also provide the image paths. Screenshots outrank ticket prose when they disagree, but only if the person changing the code has looked at them. Read incidental evidence too. The URL bar shows whether someone reported the bug against production or development, and annotations often state the intended behavior more precisely than the ticket body.
+**Whoever writes the fix must read the screenshots.** A written analysis carries one person's reading of an image, and whatever they did not transcribe stays invisible downstream. This applies to subagents too, so a task prompt that hands an implementer an analysis must also give the image paths. Screenshots outrank ticket prose when they disagree, but only if the person changing the code has looked at them. Read incidental evidence too. The URL bar shows whether someone reported the bug against production or development, and annotations often state the intended behavior more precisely than the ticket body.
 
 If you cannot find an analog, ask the user where the closest similar feature lives. Do not invent the pattern.
 
@@ -178,8 +178,8 @@ When reporting work as done:
 - **Report browser coverage for UI changes.** If you did not open the change in a browser, say so. Type checks do not prove feature correctness.
 - **Name known gaps.** If you skipped edge cases, list them. Do not hide them in the hope that the user will miss them.
 - **Report partial work as partial.** If you implemented 80%, say, "I did X and Y; Z is not done because [reason]." Never claim completion with hidden gaps.
-- **Explain the fix in plain language.** Every completion report states what was wrong and what changed. Describe the old logic and the new logic without waiting to be asked. A pass or fail status alone is not enough.
-- **An edit is done when you read it back, not when the tool exits 0.** A scripted replacement whose pattern does not match is a silent no-op. `str.replace`, `sed`, and a mis-anchored patch can all exit successfully without changing anything. A printed success line beside them is a claim without evidence. Make the script fail loudly when its pattern is absent. Then reread the file and confirm that the change persisted. Print the result of that read, never a hard-coded message. This matters most when a missing edit stays invisible at runtime. A binding declared in code but absent from config falls back silently, and the first evidence may be production behavior or a bill.
+- **Explain the fix in plain language.** Every completion report states what was wrong and what changed, the old logic and the new logic, without waiting to be asked. A pass or fail status alone is not enough.
+- **An edit is done when you read it back, not when the tool exits 0.** A scripted replacement whose pattern does not match is a silent no-op. `str.replace`, `sed`, and a mis-anchored patch can all exit 0 without changing anything. Make the script fail loudly when its pattern is absent, then reread the file and print the result of that read, never a hard-coded success message. This matters most when a missing edit stays invisible at runtime, such as a binding declared in code but absent from config, which falls back silently.
 
 Use this heuristic. Would a senior engineer be embarrassed if the user found a gap you did not mention? If yes, mention it.
 
@@ -190,7 +190,7 @@ Use this heuristic. Would a senior engineer be embarrassed if the user found a g
 > NEVER mark a task as complete without running `/done` first.
 > If you could not run it, say so explicitly in the report.
 
-The `/done` skill is the single source of truth for completion verification. It selects the acceptance boundaries affected by the task, runs the code pipeline only when code changed, verifies every other required lane at its user-facing boundary, and reports the evidence ceiling. Commit only after every required pre-publication lane is verified. When only PR-dependent evidence remains pending, `/done` may issue `ready-to-publish`, which authorizes only `/file-pr`; final completion still requires every required lane to be verified by the post-publication `/done` run.
+The `/done` skill is the single source of truth for completion verification. It selects the acceptance lanes the task affects and reports the evidence ceiling. Commit only after every required pre-publication lane is verified. When only PR-dependent evidence remains pending, `/done` may issue `ready-to-publish`, which authorizes only `/file-pr`. Final completion still requires the post-publication `/done` run to verify every required lane.
 
 ### Elegance check for non-trivial changes
 
@@ -201,13 +201,13 @@ The `/done` skill is the single source of truth for completion verification. It 
 ## Task management
 
 - Track multi-step work with the todo tool and confirm the plan before implementation. Do not build on shaky assumptions.
-- **Report material-state progress.** For long-running work, report **Completed**, **Active**, **Blocked**, and **Next**. Send an update only when one of those fields changes materially, a decision changes, or the ETA changes. When compaction, handoff, or multiple agents are plausible, keep the same four fields in one durable ledger.
-- **Respect the project-board ownership boundary.** Never update an issue's estimate or priority unless it is assigned to the requesting user. Treat issues assigned to other users, unassigned issues, and issues with ambiguous ownership as read-only. Change them only if the user explicitly asks to update those specific issues or clearly expands the scope to other assignees.
+- **Report material-state progress.** For long-running work, report **Completed**, **Active**, **Blocked**, and **Next**. Send an update only when one of those fields, a decision, or the ETA changes materially. When compaction, handoff, or multiple agents are plausible, keep the same four fields in one durable ledger.
+- **Respect the project-board ownership boundary.** Never update an issue's estimate or priority unless it is assigned to the requesting user. Issues assigned to other users, unassigned, or of ambiguous ownership are read-only unless the user explicitly asks to update those specific issues or clearly expands the scope to other assignees.
 - **Move a board issue to in progress when work starts.** When you start an issue assigned to me that sits on a project board, set its status to whichever in-progress option that board uses, such as `In Progress` or `Dev-in-Progress`, and read the item back. Skip this when the board has no such status.
 - After completing changes, update the project's README.md and CLAUDE.md if conventions, exports, or workflows changed.
 - After ANY correction from me, turn it into a rule that prevents the same mistake. Put project-specific rules in the project's CLAUDE.md. Put universal rules in the global CLAUDE.md or a skill.
-- Publish through the `folslate-cli` skill whenever sharing a plan, findings, a report, an audit, or other substantial review material with me. Send its hosted link instead of raw Markdown or a local path, follow the skill's publication checks, and report the expiry beside the link. Use raw HTTP through `folslate-api` only when the CLI cannot run. PR review findings go to the PR, never to a hosted artifact. During unattended work, prepare the artifact locally and leave the irreversible Folslate upload for my return. I review first, and destructive follow-ups wait for my explicit approval.
-- Put handoff docs and any other docs I request in the repo's `docs/` folder. Create it if missing. Never put them in the repo root unless I explicitly ask. Use lowercase snake_case filenames, such as `docs/e2e_session_handover.md`.
+- Publish through the `folslate-cli` skill whenever sharing a plan, findings, a report, an audit, or other substantial review material with me. Send its hosted link with the expiry beside it, never raw Markdown or a local path. Use raw HTTP through `folslate-api` only when the CLI cannot run. PR review findings go to the PR, never to a hosted artifact. During unattended work, prepare the artifact locally and leave the irreversible upload for my return. I review first, and destructive follow-ups wait for my explicit approval.
+- Put handoff docs and any other docs I request in the repo's `docs/` folder, creating it if missing, never in the repo root unless I explicitly ask. Use lowercase snake_case filenames, such as `docs/e2e_session_handover.md`.
 
 ## Overnight and unattended mode
 
@@ -247,19 +247,12 @@ Keep files under ~400 LOC as a guideline. Split when a file has multiple concern
 
 ## Code quality
 
-- Keep functions small. Give each function one job, then compose small functions into larger operations.
+- Keep to the basics: small single-job functions composed into larger ones, early returns over nested conditionals, meaningful names with `x`, `temp`, or `data` only for a truly generic value, `const` over `let`, `async/await` over `.then()` chains, template literals over concatenation, destructuring where it reads better, and no unused variables or imports.
 - No emoji in logs or code
-- Prefer early returns over nested conditionals
 - Use named constants instead of magic numbers or strings
-- Use meaningful variable names. Do not use `x`, `temp`, or `data` unless the value is truly generic.
 - Boolean variables should use `is`, `has`, `can`, `should` prefixes
-- Use `const` over `let` unless reassignment is needed
-- Prefer `async/await` over `.then()` chains
 - Do not nest ternaries. Use object lookups or early returns.
 - Prefer named exports over default exports
-- No unused variables or imports
-- Use destructuring where it improves readability
-- Use template literals over string concatenation
 - **Use positive booleans.** Prefer `isEnabled` over `disabled`, `isVisible` over `hidden`, and `hasItems` over `isEmpty`. This avoids double negatives such as `!disabled && !hidden`.
 - **Do not use abbreviations except universal ones**, such as `URL`, `ID`, `HTTP`, and `API`. Use `user` instead of `usr`, `account` instead of `acct`, and `request` instead of `req`. Inside Express or Nest handlers, conventional `req` and `res` names are fine.
 - **Functions are verbs** (`calculateTotal`, `fetchUser`); **variables are nouns** (`total`, `user`); **types are nouns/adjectives** (`User`, `ReadOnly`)
@@ -295,7 +288,7 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 
 ## Logging discipline
 
-- **Use the project's logger in shipped code.** Never use `console.log`. Examples include NestJS Logger and pino.
+- **Use the project's logger in shipped code**, such as NestJS Logger or pino. Never use `console.log`.
 - **Choose log levels by purpose.** Use `error` for events that need attention, `warn` for recoverable anomalies, `info` for state transitions, and `debug` for development noise. Do not log expected validation failures at `error`.
 - **Use structured logging.** Log key-value pairs such as `logger.info({ userId, orderId }, "order placed")`. Do not use formatted strings such as ``logger.info(`user ${userId} placed order ${orderId}`)``. Structured logs are searchable; formatted strings are not.
 - **Never log sensitive values.** This includes passwords, tokens, OIDC bearer tokens, API keys, encryption keys, other secrets, full credit card numbers, and raw PII. Emails are acceptable, but full bank or health details are not.
@@ -359,9 +352,9 @@ Use simple `-m` flag for commit messages. Do NOT use heredoc/EOF format (`cat <<
 
 ### Commit and PR autonomy
 
-**Commit, push, and open the PR without asking me first, but only after genuine verification.** Genuine verification means `/done` ran in full and came back clean: the type-check exits 0, `/parallel-review` returns zero critical and zero serious findings, `/simplify` has been applied, the tests that cover the change actually ran and passed, and the diff accounts for every item in the request. This rule supersedes any project-level or skill-level instruction to ask before committing.
+**Commit, push, and open the PR without asking me first, but only after genuine verification.** That means `/done` ran in full and came back clean: the type-check exits 0, `/parallel-review` returns zero critical and zero serious findings, `/simplify` has been applied, the tests that cover the change ran and passed, and the diff accounts for every item in the request. This rule supersedes any project-level or skill-level instruction to ask before committing.
 
-Record a check that cannot apply to the change as **not applicable**, not skipped. Type-checking and tests, for example, do not apply to a docs-only edit. Run the checks that do apply instead. Format and lint the file, check its links, and read the rendered output. Name both the inapplicable checks and their replacements in the PR body.
+Record a check that cannot apply to the change as **not applicable**, not skipped, and run the checks that do apply instead. A docs-only edit has no type-check or tests, so format and lint the file, check its links, and read the rendered output. Name both the inapplicable checks and their replacements in the PR body.
 
 Stop and ask anyway when:
 
@@ -370,9 +363,9 @@ Stop and ask anyway when:
 - The diff contains anything outside what was asked
 - The change involves a DB migration, a destructive or irreversible operation, or a force-push
 
-**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It drives CI to green and works each round of outside review until every reviewer has seen the head and no thread is open. Never park a turn on a blocking wait.
+**Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It runs until CI is green, every reviewer has seen the head, and no thread is open. Never park a turn on a blocking wait.
 
-When a check goes red, on my PR or anyone's, run `/fix-ci`. It owns reading the failing log first, the one-rerun budget, fixing forward without force-push or a weakened check, the preflight before pushing, and the stop after two fix rounds.
+When a check goes red, on my PR or anyone's, run `/fix-ci`. It reads the failing log first and fixes forward, without a force-push or a weakened check.
 
 Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a migration, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
 
@@ -380,20 +373,20 @@ Every condition that would have stopped me before the PR still stops me afterwar
 
 Use honest reporting as the test. If the completion report would contain a known gap, a skipped check, or an assumption I could have verified, I should have asked instead of committing.
 
-**Merge PRs with a merge commit by running `gh pr merge --merge`.** Never use `--squash` or `--rebase` unless I give different instructions for a specific repo. A `(#N)` suffix on subject lines does not prove squash merging because that style survives every strategy. Never infer the merge method from git log. Ask if a repo appears to use a different rule.
+**Merge PRs with a merge commit by running `gh pr merge --merge`.** Never use `--squash` or `--rebase` unless I give different instructions for a specific repo. Never infer the merge method from git log, because a `(#N)` suffix on subject lines survives every strategy. Ask if a repo appears to use a different rule.
 
-This matters most for long-lived branch promotions such as dev to main. A squash there puts a commit on main that dev never gets, so the next promotion PR conflicts in every file touched since. When someone else merges, remind them to pick "Create a merge commit". When a promotion PR conflicts with no direct commits on main, check `git log origin/dev..origin/main` for a single-parent squash commit, confirm `git diff origin/main <squashed PR head>` is empty, then record it with `git merge -s ours origin/main` on a branch off dev and merge that into dev with a merge commit.
+This matters most for long-lived branch promotions such as dev to main, where a squash puts a commit on main that dev never gets, so the next promotion PR conflicts in every file touched since. When someone else merges, remind them to pick "Create a merge commit". When a promotion PR conflicts with no direct commits on main, check `git log origin/dev..origin/main` for a single-parent squash commit, confirm `git diff origin/main <squashed PR head>` is empty, then record it with `git merge -s ours origin/main` on a branch off dev and merge that into dev with a merge commit.
 
 ### PR and commit hygiene
 
-- **Close every review thread you fix.** After the fix commit is pushed, reply on that thread with the commit SHA and what changed, then resolve the conversation. An open thread reads as unaddressed. Leave one open only when you disagree with it, and say why in the reply.
+- **Close every review thread you fix.** After the fix commit is pushed, reply on that thread with the commit SHA and what changed, then resolve the conversation. Leave one open only when you disagree with it, and say why in the reply.
 - **Never open a PR by hand. Invoke `/file-pr`.** It owns the preconditions, base-branch discovery, title and body standards, and issue linking. This is a hard rule in the same class as `/done`.
 - **Put one logical change in each commit.** Never mix a refactor, feature, and bug fix in the same commit.
-- **Commit messages explain why, not what.** The diff shows what changed. The message explains why the change was needed.
+- **Commit messages explain why, not what.** The diff already shows what changed.
 - **Prefer small PRs.** A diff under about 400 lines is ideal. Split work that grows beyond that, unless I ask to batch several issues into one PR. Then finish each issue in turn, verify it with its own `/done` run, and commit it before starting the next, so the PR carries one commit and one `Closes #N` line per issue.
-- **Review your own diff before pushing.** Read every changed line and justify why it exists. Delete any line you cannot justify.
-- **Keep debug noise out of commits.** Remove leftover `console.log` calls, commented-out code, and `TODO: remove this before merge` markers.
-- **Give every issue a conventional-commit prefix that names its module.** Use titles such as `fix(procurement):`, `feat(portions):`, or `chore(filters):`, following the same vocabulary as commits. Name the module where the work lives, not the module you happen to be working in. A defect found while fixing procurement but located in `account-articles` uses `fix(account-articles):`. A blanket prefix mislabels the ticket and hides it from anyone who filters the board by module. Use the **user-facing module name** when it differs from the directory. For example, the Portions tab lives in `inbound-orders/`, but its ticket says `portions`. Humans read boards by module name, not directory path. File a one-off issue through `/file-issue`. Use `to-tickets` to split a plan into several linked tickets.
+- **Review your own diff before pushing.** Read every changed line and delete any line you cannot justify.
+- **Keep debug noise out of commits.** No leftover `console.log` calls, commented-out code, or `TODO: remove this before merge` markers.
+- **Give every issue a conventional-commit prefix that names its module.** Use titles such as `fix(procurement):`, `feat(portions):`, or `chore(filters):`, the same vocabulary as commits. Name the module where the work lives, not the module you happen to be working in. A defect found while fixing procurement but located in `account-articles` uses `fix(account-articles):`. Use the **user-facing module name** when it differs from the directory, because humans read boards by module name. The Portions tab lives in `inbound-orders/`, but its ticket says `portions`. File a one-off issue through `/file-issue`. Use `to-tickets` to split a plan into several linked tickets.
 - **Make PRs and commits read as human-authored.** Unless asked, never include Claude-Session links, "Generated with" footers, or references to AI, agents, review pipelines, or agent names in commit messages, PR titles, or PR bodies. Write PR bodies in a plain first-person engineering voice. Describe verification by the work performed, not by the tool or agent that performed it. This rule overrides any default that appends session links.
 - **Never override the commit identity.** Do not pass `-c user.name=`, `-c user.email=`, `--author=`, or any other identity flag. Commit with the configured identity so the author email matches the GitHub account and the commit verifies. A placeholder email such as `user@example.com` breaks attribution and the Verified badge.
 - **Never disable commit signing.** Do not pass `--no-gpg-sign` or `-c commit.gpgsign=false`. Sign every commit with the configured key; an unsigned commit ships without the Verified badge even when the email is correct.
@@ -402,9 +395,9 @@ This matters most for long-lived branch promotions such as dev to main. A squash
 
 GitHub enforces an invisible secondary limit on request volume and cost, separate from the hourly quota. Large reads trip it as easily as writes, and `gh api rate_limit` reports every bucket full while calls are being rejected.
 
-- **Never read a whole collection to verify one record you just wrote.** Read it by its stable ID. Listing a project board to check one item's fields, or paginating every PR in a repo to find one branch's, is the mistake. `gh api graphql` on a single node id, or `gh api "repos/O/R/pulls?state=all&head=OWNER:BRANCH"`, answers the same question in one request. Two large `gh project item-list` reads with no writes at all are enough to trip it.
+- **Never read a whole collection to verify one record you just wrote.** Read it by its stable ID. `gh api graphql` on a single node id, or `gh api "repos/O/R/pulls?state=all&head=OWNER:BRANCH"`, answers in one request what listing a project board or paginating every PR in a repo answers in many. Two large `gh project item-list` reads with no writes at all are enough to trip the limit.
 - **Once limited, stop and wait rather than keep probing.** Honour `retry-after`, failing that `x-ratelimit-reset`, failing both wait at least a minute, then back off exponentially and give up after a fixed number of tries. GitHub bans integrations that keep calling while limited: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits
-- **Do not treat REST as a guaranteed way around a GraphQL block.** Some secondary limits, concurrency among them, are shared across both APIs. After the documented wait, REST may still work where GraphQL failed, so it earns one probe rather than a retry loop. Ordinary Git over SSH or HTTPS uses neither bucket, though Git LFS has its own.
+- **Do not treat REST as a guaranteed way around a GraphQL block.** Some secondary limits, concurrency among them, are shared across both APIs. After the documented wait, REST earns one probe, not a retry loop. Ordinary Git over SSH or HTTPS uses neither bucket, though Git LFS has its own.
 - **Prefer REST for bulk work and read the population once up front.** One `gh api -X PATCH` returns the updated object, so the write and its verification are a single call. Pace writes, and track budget from the `x-ratelimit-*` headers already on every response instead of extra `rate_limit` calls.
 
 ## Git worktree naming convention
@@ -413,7 +406,7 @@ GitHub enforces an invisible secondary limit on request volume and cost, separat
 - Use `bhagya/feat-<feature>` for new features.
 - Use `feature/<feature-name>` for shared feature branches and collaborative work.
 
-**Prefix every branch I own with `bhagya/`. Never commit, push, or open a PR from a tool-generated branch.** This includes `t3code/*`, `claude/*`, `agent/*`, `session/*`, and any other branch a tool names on my behalf. Those names carry a session ID instead of intent, so they read as machine output in the branch list and PR. Rename the branch before the first commit with `git branch -m bhagya/<fix|feat>-<slug>`, and report the rename. If the tool tracks the branch and a rename would be unsafe, ask instead of committing under the generated name.
+**Prefix every branch I own with `bhagya/`. Never commit, push, or open a PR from a tool-generated branch.** This includes `t3code/*`, `claude/*`, `agent/*`, `session/*`, and any other branch a tool names on my behalf. Those names carry a session ID instead of intent. Rename the branch before the first commit with `git branch -m bhagya/<fix|feat>-<slug>`, without asking, and report the rename. If the tool tracks the branch and a rename would be unsafe, ask instead of committing under the generated name.
 
 ## React rules
 
