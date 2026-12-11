@@ -7,7 +7,7 @@ description: "Refresh a branch's Drizzle migration after its base gained newer o
 
 A migration is **stale** when the base branch gained migrations after the head branch generated its own, so the head's journal entry, snapshot chain, or folder timestamp no longer follows the base's latest.
 
-`drizzle-kit generate` is the only drizzle-kit command this skill runs. The user's refresh request is the per-run permission for that one generate step. `migrate`, `push`, `pull`, `up`, `studio`, and any script that wraps them stay out of this run, because they touch a database or rewrite the migrations layout.
+`drizzle-kit generate` is the only drizzle-kit command this skill runs. The global rules allow it without asking, because it writes a migration file and touches no database. `migrate`, `push`, `pull`, `up`, `studio`, and any script that wraps them stay out of this run, because they touch a database or rewrite the migrations layout.
 
 When `HEAD` is a merge commit that dropped the head's migration, the case where `resolving-merge-conflicts` skips its step 4, and this run hands back to the user anywhere before step 6's `done` run, run `done` on the current worktree first. Stop at its readiness card, as that skill's step 4 does. Report which failures come only from the migration not being regenerated yet, and name any uncommitted changes steps 3 to 5 left in the `out` folder.
 
@@ -51,7 +51,7 @@ The step is done when `git diff --name-only <base-ref> -- <out>`, which compares
 
 ## 4. Regenerate
 
-First find `<bin>`, the nearest `node_modules/.bin/drizzle-kit` from the config's generate directory, recorded in step 1, up to the repo root. A fresh worktree has no `node_modules`, so when none exists, install dependencies without asking. The user's refresh request is the per-run permission for this install, as it is for generate.
+First find `<bin>`, the nearest `node_modules/.bin/drizzle-kit` from the config's generate directory, recorded in step 1, up to the repo root. A fresh worktree has no `node_modules`, so when none exists, install dependencies without asking. The global rules allow an install that cannot change the lockfile while that lockfile matches the base branch. When the branch changed the lockfile, the user's refresh request is the permission, and without one, stop and ask.
 
 Find the nearest lockfile from the generate directory up to the repo root. From that lockfile's directory, with stdin from `/dev/null` and a ten-minute limit, run the install that refuses to change it: `pnpm install --frozen-lockfile` for `pnpm-lock.yaml`, `bun install --frozen-lockfile` for `bun.lock` or `bun.lockb`, `yarn install --immutable` for `yarn.lock` (`yarn install --frozen-lockfile` when `yarn --version`, run from that directory, starts with `1.`), and `npm ci` for `package-lock.json`. These install only the versions the lockfile already pins.
 
