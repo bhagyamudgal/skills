@@ -344,6 +344,9 @@ def merge_entries(kept, other):
         merged["round_first_seen"] = min(first_seen)
     if "class_sites" in merged:
         merged["class_sites"] = merge_class_sites(kept.get("class_sites"), other.get("class_sites"))
+    has_unhandled_site = any(not site["handled"] for site in merged.get("class_sites") or [])
+    if merged.get("status") == "resolved" and has_unhandled_site and other.get("status") != "resolved":
+        merged["status"] = other.get("status")
     return merged
 
 

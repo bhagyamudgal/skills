@@ -443,6 +443,15 @@ class MigrateIdsTest(StateFileTest):
         self.assertEqual((entry["status"], entry["github_thread_id"], entry["round_first_seen"], entry["class_sites"]),
                          ("resolved", "PRRT_x", 1, [{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": True}]))
 
+    def test_collision_with_an_unhandled_site_keeps_the_open_status(self):
+        resolved = finding(id="a1b2c3d4e5", status="resolved", class_sites=[{"site": "a.ts::on", "handled": True}])
+        active = finding(status="active", class_sites=[{"site": "a.ts::on", "handled": False}, {"site": "b.ts::off", "handled": False}])
+        self.store(state(findings=[active, resolved]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        [entry] = self.stored_findings()
+        self.assertEqual((entry["status"], entry["class_sites"]),
+                         ("active", [{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": False}]))
+
     def test_entry_without_identity_is_dropped(self):
         self.store(state(findings=[finding(), {"id": "S1", "status": "active"}]))
         self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), ((["S1"], []), 1))
