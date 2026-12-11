@@ -299,7 +299,8 @@ export async function POST(req: Request) {
 cannot express the query. **Commands that change a database's schema
 (`db:push`, `db:migrate`) need per-run permission. Propose the command and
 wait. A command that only writes migration files, such as `drizzle-kit
-generate`, needs none.**
+generate`, needs none. Read a wrapper script such as `db:generate` first,
+because one that also connects to a database needs the permission too.**
 
 **Every table carries the same base columns; related writes go in a transaction;
 soft-deleted rows are filtered in the service (`isNull(patients.deletedAt)`).**
