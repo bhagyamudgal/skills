@@ -609,6 +609,11 @@ class SupersededThreadTest(unittest.TestCase):
         self.assertEqual(("supersedes" in outputs["ids.json"][0], outputs["ids.json"][0]["tier"], len(render_review.dropped_supersedes(outputs, review))),
                          (False, "body", 1))
 
+    def test_body_tier_warning_names_the_threads_8g_carries(self):
+        review = superseding("PRRT_outdated")
+        review["findings"][0]["line"] = 7
+        self.assertIn("step 8g carries PRRT_outdated", render_review.dropped_supersedes(render(review), review)[0])
+
     def test_threaded_finding_warns_nothing(self):
         review = superseding("PRRT_outdated")
         self.assertEqual(render_review.dropped_supersedes(render(review), review), [])

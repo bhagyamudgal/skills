@@ -598,8 +598,8 @@ def demotions(outputs, review):
 
 
 def dropped_supersedes(outputs, review):
-    superseding = {computed_id(finding) for finding in review.get("findings") or [] if finding.get("supersedes")}
-    return [f"{entry['label']} {entry['finding_id']} posts in the body, so it opens no thread to supersede outdated ones; its supersedes is dropped and those threads stay open"
+    superseding = {computed_id(finding): finding["supersedes"] for finding in review.get("findings") or [] if finding.get("supersedes")}
+    return [f"{entry['label']} {entry['finding_id']} posts in the body, so it opens no thread to supersede outdated ones; its supersedes is dropped from ids.json, so step 8g carries {', '.join(map(str, superseding[entry['finding_id']]))}"
             for entry in outputs["ids.json"] if entry["finding_id"] in superseding and entry["tier"] not in THREAD_TIERS]
 
 
