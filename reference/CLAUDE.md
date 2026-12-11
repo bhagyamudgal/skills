@@ -309,7 +309,7 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 
 - **Write the failing test first for a bug fix.** The test must reproduce the bug before you fix it. This proves the bug existed and prevents regression.
 - **If you cannot test it, the design is wrong.** Code that is hard to test is usually hard to use. Refactor for testability before adding workarounds.
-- **Keep failing tests.** A failing test is a signal, not an obstacle. Understand why it fails before you change it or delete it to make CI green.
+- **Keep failing tests.** A failing test is a signal, not an obstacle. Understand why it fails before you change it, and never delete it to make CI green.
 - **Do not change tests to match buggy behavior.** If a previously correct test breaks after your change, suspect your change before the test.
 - **Test behavior, not implementation.** A test that breaks on every refactor tests the wrong thing.
 - **Give each test one assertion focus.** Prefer many focused tests over one large test that fails for unclear reasons.
