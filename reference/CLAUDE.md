@@ -115,14 +115,13 @@ Removing patterns is half the job. Sterile, voiceless writing is just as obvious
 ## Simplicity first
 
 - Write the minimum code that solves the problem. Add nothing speculative. That means no unrequested features, abstractions for single-use code, unrequested flexibility or configurability, or error handling for impossible scenarios.
-- Find root causes. No temporary fixes. Senior developer standards.
 - If you write 200 lines and 50 would solve it, rewrite it. Ask, "Would a senior engineer call this overcomplicated?" If yes, simplify.
 
 ## Surgical changes
 
 - Touch only what you must; every changed line should trace directly to the user's request. Match existing style, even if you'd do it differently. Comments are the one exception; the comment rule at the top of this file governs.
 - Don't "improve" adjacent code, comments, or formatting. Don't refactor things that aren't broken.
-- If you notice unrelated dead code, mention it. Do not delete it unless asked.
+- If you notice unrelated dead code or an unrelated issue, mention it separately instead of bundling it into the change. Do not delete the dead code unless asked.
 - Remove imports/variables/functions that YOUR changes made unused.
 
 ## Goal-driven execution
@@ -154,8 +153,6 @@ When you hit an error, bug, or unexpected behavior:
 - **A flagged behavior may be a product decision, not a bug.** Before changing behavior that already exists on the base branch, look for a test asserting it, a comment or doc explaining it, and the commit that introduced it through `git blame` or `git log -S`. Report what you found, including nothing. If nothing says it is a bug, treat it as a product question and ask instead of fixing. Behavior your own change introduces is not covered.
 - **Adding a null check is a smell.** Ask why the value is ever null and whether it should be.
 - **Adding try-catch around a mystery error is a smell.** Catch only errors you understand and can handle.
-- **`as any`, `as unknown`, and `@ts-ignore` are smells.** Fix the type instead of hiding it.
-- **If a test fails, understand why before changing it.** The test is often right.
 - **If you do not know why your fix works, you have not fixed it.** Stop and trace the actual code path.
 - **Reading the error message is step zero.** The stack trace identifies the line, and the message names the broken invariant.
 
@@ -170,7 +167,6 @@ STOP and re-plan (don't keep trying variations) when:
 - You catch yourself adding `console.log` to understand control flow. Read the code first.
 - The fix is getting bigger than the original change requested
 - You're rationalizing why a test failure "doesn't really matter"
-- You're tempted to skip `/done` because "it's probably fine"
 
 When a trigger fires, write 2 or 3 sentences explaining what you tried, what failed, and what you would try next. Ask the user before continuing if you remain uncertain.
 
@@ -182,7 +178,6 @@ When reporting work as done:
 - **Report browser coverage for UI changes.** If you did not open the change in a browser, say so. Type checks do not prove feature correctness.
 - **Name known gaps.** If you skipped edge cases, list them. Do not hide them in the hope that the user will miss them.
 - **Report partial work as partial.** If you implemented 80%, say, "I did X and Y; Z is not done because [reason]." Never claim completion with hidden gaps.
-- **Report a skipped `/done` run.** If you could not run `/done` for any reason, say so explicitly.
 - **Explain the fix in plain language.** Every completion report states what was wrong and what changed. Describe the old logic and the new logic without waiting to be asked. A pass or fail status alone is not enough.
 - **An edit is done when you read it back, not when the tool exits 0.** A scripted replacement whose pattern does not match is a silent no-op. `str.replace`, `sed`, and a mis-anchored patch can all exit successfully without changing anything. A printed success line beside them is a claim without evidence. Make the script fail loudly when its pattern is absent. Then reread the file and confirm that the change persisted. Print the result of that read, never a hard-coded message. This matters most when a missing edit stays invisible at runtime. A binding declared in code but absent from config falls back silently, and the first evidence may be production behavior or a bill.
 
@@ -193,10 +188,9 @@ Use this heuristic. Would a senior engineer be embarrassed if the user found a g
 > **MANDATORY: Run `/done` after EVERY task. No exceptions. No skipping. Not negotiable.**
 > This applies to ALL tasks, including single-line changes, trivial fixes, and "obvious" edits.
 > NEVER mark a task as complete without running `/done` first.
+> If you could not run it, say so explicitly in the report.
 
 The `/done` skill is the single source of truth for completion verification. It selects the acceptance boundaries affected by the task, runs the code pipeline only when code changed, verifies every other required lane at its user-facing boundary, and reports the evidence ceiling. Commit only after every required pre-publication lane is verified. When only PR-dependent evidence remains pending, `/done` may issue `ready-to-publish`, which authorizes only `/file-pr`; final completion still requires every required lane to be verified by the post-publication `/done` run.
-
-**If you are tempted to skip `/done` because the change is small, run it.** Small changes are exactly where bugs slip through.
 
 ### Elegance check for non-trivial changes
 
@@ -229,6 +223,7 @@ When I say that I am going to sleep or stepping away and tell you to keep going,
 - Always use `function` keyword to define functions, not arrow functions (arrows OK for inline callbacks)
 - Do not use non-null assertions (`!.`). Refactor to a type-safe pattern.
 - Do not use the `any` type. Define proper types. If you cannot define them, use `unknown` and narrow it.
+- `@ts-ignore` is a smell, like `as any` and `as unknown`. Fix the type instead of hiding it.
 - Do not use type assertions with `as` unless no other option works. Prefer inference, narrowing, and generics. If a third-party type gap makes `as` unavoidable, cite the upstream issue as a URL or `#N` in a one-line comment. When no upstream issue exists, cite a permalink URL to the line in the library's type definition that causes the gap.
 - In monorepos, always verify through the CLI type-check. Use `tsc --noEmit` or the workspace equivalent, such as `pnpm type-check` or `turbo type-check`. IDE type checking is often unreliable with project references and workspace package boundaries. Run the check after every change and loop until clean.
 - Strict mode should always be enabled
@@ -265,7 +260,6 @@ Keep files under ~400 LOC as a guideline. Split when a file has multiple concern
 - No unused variables or imports
 - Use destructuring where it improves readability
 - Use template literals over string concatenation
-- Use the project's logger instead of `console.log` in production code
 - **Use positive booleans.** Prefer `isEnabled` over `disabled`, `isVisible` over `hidden`, and `hasItems` over `isEmpty`. This avoids double negatives such as `!disabled && !hidden`.
 - **Do not use abbreviations except universal ones**, such as `URL`, `ID`, `HTTP`, and `API`. Use `user` instead of `usr`, `account` instead of `acct`, and `request` instead of `req`. Inside Express or Nest handlers, conventional `req` and `res` names are fine.
 - **Functions are verbs** (`calculateTotal`, `fetchUser`); **variables are nouns** (`total`, `user`); **types are nouns/adjectives** (`User`, `ReadOnly`)
@@ -304,7 +298,7 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 - **Use the project's logger in shipped code.** Never use `console.log`. Examples include NestJS Logger and pino.
 - **Choose log levels by purpose.** Use `error` for events that need attention, `warn` for recoverable anomalies, `info` for state transitions, and `debug` for development noise. Do not log expected validation failures at `error`.
 - **Use structured logging.** Log key-value pairs such as `logger.info({ userId, orderId }, "order placed")`. Do not use formatted strings such as ``logger.info(`user ${userId} placed order ${orderId}`)``. Structured logs are searchable; formatted strings are not.
-- **Never log sensitive values.** This includes passwords, tokens, secrets, full credit card numbers, OIDC tokens, and raw PII. Emails are acceptable, but full bank or health details are not.
+- **Never log sensitive values.** This includes passwords, tokens, OIDC bearer tokens, API keys, encryption keys, other secrets, full credit card numbers, and raw PII. Emails are acceptable, but full bank or health details are not.
 - **Do not log inside hot paths.** One log line per request is fine. One line per row in a 10,000-row loop is not.
 
 ## Security mindset
@@ -312,7 +306,6 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 - **Validate at boundaries.** Validate all external input with Zod or an equivalent before it reaches business logic. This includes API request bodies, query parameters, file uploads, and webhook payloads.
 - **Use parameterized queries only.** Never interpolate user input into SQL strings. Drizzle and other ORMs handle parameters. Do not drop to raw SQL with template literals.
 - **Authorize each action, not just each route.** Authentication does not authorize a user for every resource. Check ownership or role for every mutation.
-- **Never log secrets.** This includes passwords, tokens, OIDC bearer tokens, API keys, encryption keys, and raw PII.
 - **Keep secrets in environment variables.** Never commit or hardcode them, and never echo them in error messages.
 - **Preserve the existing CSRF and CORS setup.** Do not disable security middleware to make local development work.
 - **Get explicit permission for each live database connection.** Connect to an actual live database only after I authorize that exact target for that specific run. A named local database or dump, even one named `*_prod`, authorizes only that local target and never its live counterpart.
@@ -323,7 +316,7 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 
 - **Write the failing test first for a bug fix.** The test must reproduce the bug before you fix it. This proves the bug existed and prevents regression.
 - **If you cannot test it, the design is wrong.** Code that is hard to test is usually hard to use. Refactor for testability before adding workarounds.
-- **Keep failing tests.** A failing test is a signal, not an obstacle. Understand why it fails instead of deleting it to make CI green.
+- **Keep failing tests.** A failing test is a signal, not an obstacle. Understand why it fails before you change it or delete it to make CI green.
 - **Do not change tests to match buggy behavior.** If a previously correct test breaks after your change, suspect your change before the test.
 - **Test behavior, not implementation.** A test that breaks on every refactor tests the wrong thing.
 - **Give each test one assertion focus.** Prefer many focused tests over one large test that fails for unclear reasons.
@@ -366,7 +359,7 @@ Use simple `-m` flag for commit messages. Do NOT use heredoc/EOF format (`cat <<
 
 ### Commit and PR autonomy
 
-**Commit, push, and open the PR without asking me first, but only after genuine verification.** Genuine verification means `/done` ran in full and came back clean: the type-check exits 0, `/parallel-review` returns zero critical and zero serious findings, `/simplify` has been applied, the tests that cover the change actually ran and passed, and the diff accounts for every item in the request. This rule supersedes any project-level or skill-level instruction to ask before committing. Open the PR through `/file-pr`.
+**Commit, push, and open the PR without asking me first, but only after genuine verification.** Genuine verification means `/done` ran in full and came back clean: the type-check exits 0, `/parallel-review` returns zero critical and zero serious findings, `/simplify` has been applied, the tests that cover the change actually ran and passed, and the diff accounts for every item in the request. This rule supersedes any project-level or skill-level instruction to ask before committing.
 
 Record a check that cannot apply to the change as **not applicable**, not skipped. Type-checking and tests, for example, do not apply to a docs-only edit. Run the checks that do apply instead. Format and lint the file, check its links, and read the rendered output. Name both the inapplicable checks and their replacements in the PR body.
 
@@ -376,13 +369,12 @@ Stop and ask anyway when:
 - Anything material remains unverified. Examples include a UI change never opened in a browser, a backend change never called, or a data claim never checked against the database.
 - The diff contains anything outside what was asked
 - The change involves a DB migration, a destructive or irreversible operation, or a force-push
-- The branch is tool-generated, such as `t3code/*`, `claude/*`, `agent/*`, or `session/*`. Rename it before committing instead of asking for permission.
 
 **Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It drives CI to green and works each round of outside review until every reviewer has seen the head and no thread is open. Never park a turn on a blocking wait.
 
 When a check goes red, on my PR or anyone's, run `/fix-ci`. It owns reading the failing log first, the one-rerun budget, fixing forward without force-push or a weakened check, the preflight before pushing, and the stop after two fix rounds.
 
-Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a migration, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. `/done` already enforces the same rule. Its post-publication run consumes `file-pr`'s evidence and cannot reach `ready` while CI remains unverified. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
+Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a migration, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
 
 **Never merge a PR autonomously.** Green CI ends the autonomy. A human reviews the PR.
 
@@ -398,7 +390,6 @@ This matters most for long-lived branch promotions such as dev to main. A squash
 - **Never open a PR by hand. Invoke `/file-pr`.** It owns the preconditions, base-branch discovery, title and body standards, and issue linking. This is a hard rule in the same class as `/done`.
 - **Put one logical change in each commit.** Never mix a refactor, feature, and bug fix in the same commit.
 - **Commit messages explain why, not what.** The diff shows what changed. The message explains why the change was needed.
-- **Avoid drive-by refactors.** Fix what was asked. Mention unrelated issues separately instead of bundling them into the change.
 - **Prefer small PRs.** A diff under about 400 lines is ideal. Split work that grows beyond that, unless I ask to batch several issues into one PR. Then finish each issue in turn, verify it with its own `/done` run, and commit it before starting the next, so the PR carries one commit and one `Closes #N` line per issue.
 - **Review your own diff before pushing.** Read every changed line and justify why it exists. Delete any line you cannot justify.
 - **Keep debug noise out of commits.** Remove leftover `console.log` calls, commented-out code, and `TODO: remove this before merge` markers.
