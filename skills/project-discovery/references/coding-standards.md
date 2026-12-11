@@ -299,7 +299,13 @@ export async function POST(req: Request) {
 cannot express the query. **Commands that change a database's schema
 (`db:push`, `db:migrate`) need per-run permission. Propose the command and
 wait. A command that only writes migration files, such as `drizzle-kit
-generate`, needs none.**
+generate`, needs none. Read a wrapper script such as `db:generate` first,
+because one that also connects to a database needs the permission too. A
+database you created empty for the task, in a container or server you also
+created for it, needs none either. Starting an existing container does not make
+a database yours. The project's local dev database, every shared or live
+database, and a task database once a dump or copy of one of them is restored
+into it all stay gated.**
 
 **Every table carries the same base columns; related writes go in a transaction;
 soft-deleted rows are filtered in the service (`isNull(patients.deletedAt)`).**

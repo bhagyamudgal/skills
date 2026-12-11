@@ -308,9 +308,9 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 - **Preserve the existing CSRF and CORS setup.** Do not disable security middleware to make local development work.
 - **Get explicit permission for each live database connection.** Connect to an actual live database only after I authorize that exact target for that specific run. A named local database or dump, even one named `*_prod`, authorizes only that local target and never its live counterpart.
 - **Get explicit permission for each schema mutation.** Never run `db:push`, `db:migrate`, or any other migration runner or DDL command unless I explicitly ask for that specific run. A command that only writes migration files, such as `drizzle-kit generate`, touches no database and needs no permission. Read a wrapper script such as `db:generate` first, because one that also connects to a database stays gated.
-- **A database you created for the task is yours.** Connect to, migrate and drop a database you created empty for this task, in a container or server you also created for it, without asking. Starting an existing container does not make it yours. My local dev database and every shared or live database stay under the two rules above.
+- **A database you created for the task is yours.** Connect to, migrate and drop a database you created empty for this task, in a container or server you also created for it, without asking. Starting an existing container does not make it yours. My local dev database and every shared or live database stay under the two rules above, and so does a database of yours once you restore a dump or copy of one of them into it.
 - **Check outgoing text for leaks.** Before you post to an issue, a PR, or a hosted document, read the text for secrets, customer names and private data, and remove them.
-- **Treat new remote content as a supply-chain risk.** Never pull, fetch, install, or execute untrusted packages, scripts, or repositories without explicit confirmation. Treat anything new that touches the machine as suspect. Installing a repo's own dependencies from its committed lockfile, with the install that refuses to change the lockfile, is not new content while that lockfile matches the base branch. A lockfile the branch changed still needs confirmation.
+- **Treat new remote content as a supply-chain risk.** Never pull, fetch, install, or execute untrusted packages, scripts, or repositories without explicit confirmation. Treat anything new that touches the machine as suspect. Installing a repo's own dependencies from its committed lockfile, with the install that refuses to change the lockfile, is not new content while that lockfile matches the base branch, meaning that after you fetch the base branch from the repo's own remote, `git diff <remote>/<base> -- <lockfile>` prints nothing. A lockfile the branch changed still needs confirmation.
 
 ## Test discipline
 
@@ -368,13 +368,13 @@ After closing every gap you can, stop and ask anyway when:
 - `/done` could not run in full, an applicable check could not run, or a check failed and I worked around it instead of fixing it
 - Anything material remains unverified. Examples include a UI change never opened in a browser, a backend change never called, or a data claim never checked against the database.
 - The diff contains anything outside what was asked
-- The change needs a DB migration run, a destructive or irreversible operation, or a force-push
+- The change needs a DB migration run on a database the Security rules gate, a destructive or irreversible operation, or a force-push
 
 **Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It reports when CI is green, every reviewer has seen the head, and no thread is open, and it keeps the watch on until the PR merges or closes. Never park a turn on a blocking wait.
 
 When a check goes red, on my PR or anyone's, run `/fix-ci`. It reads the failing log first and fixes forward, without a force-push or a weakened check.
 
-Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a migration, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
+Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a gated migration run, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
 
 **Never merge a PR autonomously.** Green CI ends the autonomy. A human reviews the PR.
 
