@@ -79,6 +79,12 @@ class HighestPostedRoundTest(unittest.TestCase):
         with mock.patch.object(review_state.subprocess, "run", return_value=gh_reviews("LGTM")):
             self.assertEqual(review_state.highest_posted_round(REPO, PR), 0)
 
+    def test_viewer_lookup_failure_raises_instead_of_counting_every_account(self):
+        with mock.patch.object(review_state, "viewer_login", side_effect=review_state.StateError("gh api user failed")):
+            with mock.patch.object(review_state.subprocess, "run", return_value=gh_reviews("<!-- review-pr:run sha=abc round=9 -->", author="other")):
+                with self.assertRaisesRegex(review_state.StateError, "gh api user failed"):
+                    review_state.highest_posted_round(REPO, PR)
+
     def test_missing_gh_raises_instead_of_a_traceback(self):
         with mock.patch.object(review_state.subprocess, "run", side_effect=FileNotFoundError):
             with self.assertRaisesRegex(review_state.StateError, "gh is not installed"):

@@ -652,6 +652,15 @@ class SupersededThreadTest(unittest.TestCase):
         review["findings"].append(finding(enclosing_symbol="loadAccount", supersedes=["PRRT_outdated"]))
         self.assertIn("thread PRRT_outdated is superseded by more than one finding", render_review.validate(review))
 
+    def test_one_thread_listed_twice_in_one_finding_is_rejected(self):
+        self.assertIn("findings[0].supersedes names thread PRRT_outdated more than once",
+                      render_review.validate(superseding("PRRT_outdated", "PRRT_outdated")))
+
+    def test_thread_both_kept_and_superseded_is_rejected(self):
+        review = kept_correction()
+        review["findings"].append(finding(enclosing_symbol="loadAccount", supersedes=["PRRT_disputed"]))
+        self.assertIn("thread PRRT_disputed is both kept and superseded", render_review.validate(review))
+
 
 class ValidationTest(unittest.TestCase):
     def test_example_validates(self):
