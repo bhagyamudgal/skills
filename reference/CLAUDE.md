@@ -368,13 +368,13 @@ After closing every gap you can, stop and ask anyway when:
 - `/done` could not run in full, an applicable check could not run, or a check failed and I worked around it instead of fixing it
 - Anything material remains unverified. Examples include a UI change never opened in a browser, a backend change never called, or a data claim never checked against the database.
 - The diff contains anything outside what was asked
-- The change needs a DB migration run, a destructive or irreversible operation, or a force-push
+- The change needs a DB migration run on a database the Security rules gate, a destructive or irreversible operation, or a force-push
 
 **Green CI, not an open PR, marks the end of the task.** Once `/file-pr` returns, run `/watch-pr` without waiting for instructions. It runs until CI is green, every reviewer has seen the head, and no thread is open. Never park a turn on a blocking wait.
 
 When a check goes red, on my PR or anyone's, run `/fix-ci`. It reads the failing log first and fixes forward, without a force-push or a weakened check.
 
-Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a migration, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
+Every condition that would have stopped me before the PR still stops me afterward. This includes a fix that needs a gated migration run, a fix that grows beyond the request, or a failure that rejects the approach rather than the code. Red checks leave the task incomplete whether I notice them or not. Always report the CI state. "Opened PR #N" without the check result is an unfinished report.
 
 **Never merge a PR autonomously.** Green CI ends the autonomy. A human reviews the PR.
 
