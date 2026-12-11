@@ -309,6 +309,7 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 - **Get explicit permission for each live database connection.** Connect to an actual live database only after I authorize that exact target for that specific run. A named local database or dump, even one named `*_prod`, authorizes only that local target and never its live counterpart.
 - **Get explicit permission for each schema mutation.** Never run `db:push`, `db:migrate`, or any other migration runner or DDL command unless I explicitly ask for that specific run. A command that only writes migration files, such as `drizzle-kit generate`, touches no database and needs no permission. Read a wrapper script such as `db:generate` first, because one that also connects to a database stays gated.
 - **A database you created for the task is yours.** Connect to, migrate and drop a database you created empty for this task, in a container or server you also created for it, without asking. Starting an existing container does not make it yours. My local dev database and every shared or live database stay under the two rules above.
+- **Check outgoing text for leaks.** Before you post to an issue, a PR, or a hosted document, read the text for secrets, customer names and private data, and remove them.
 - **Treat new remote content as a supply-chain risk.** Never pull, fetch, install, or execute untrusted packages, scripts, or repositories without explicit confirmation. Treat anything new that touches the machine as suspect. Installing a repo's own dependencies from its committed lockfile, with the install that refuses to change the lockfile, is not new content while that lockfile matches the base branch. A lockfile the branch changed still needs confirmation.
 
 ## Test discipline
@@ -405,6 +406,11 @@ GitHub enforces an invisible secondary limit on request volume and cost, separat
 - **Once limited, stop and wait rather than keep probing.** Honour `retry-after`, failing that `x-ratelimit-reset`, failing both wait at least a minute, then back off exponentially and give up after a fixed number of tries. GitHub bans integrations that keep calling while limited: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits
 - **Do not treat REST as a guaranteed way around a GraphQL block.** Some secondary limits, concurrency among them, are shared across both APIs. After the documented wait, REST earns one probe, not a retry loop. Ordinary Git over SSH or HTTPS uses neither bucket, though Git LFS has its own.
 - **Prefer REST for bulk work and read the population once up front.** One `gh api -X PATCH` returns the updated object, so the write and its verification are a single call. Pace writes, and track budget from the `x-ratelimit-*` headers already on every response instead of extra `rate_limit` calls.
+
+## Shell habits
+
+- Never `cd` into a path that contains brackets, such as a Next.js `app/[locale]` folder. Pass the full path to the command instead. A permission rule denies every read that follows such a `cd`.
+- Leave scratch files in the session scratch folder, or in a temp folder you created, instead of deleting them. Removal guards block `rm` on a path held in a variable or outside the working directory.
 
 ## Git worktree naming convention
 
