@@ -11,7 +11,7 @@ Every review posted by `/review-pr` includes a hidden marker comment in the body
 <!-- review-pr:run sha=<head_sha_at_post_time> round=<round_number> -->
 ```
 
-Every posting run maps the semantic verdict first, per "Event mapping" in `${CLAUDE_SKILL_DIR}/references/github-posting.md`. Then query every page of prior tagged reviews; past 100 reviews, the newest sits on a later page:
+Every posting run maps the semantic verdict first, per "Event mapping" in `${CLAUDE_SKILL_DIR}/references/github-posting.md`. Then query every page of prior tagged reviews; past 100 reviews, the newest sits on a later page. Only the viewer's reviews count: this account cannot update another account's review. Two accounts on one worktree share the state file and cache, so the cached `last_posted_review_id` may name the other account's review; the ownership checks below then fail and the run posts a fresh review:
 
 ```bash
 PRIOR_REVIEW_PAGES=$(gh api graphql --paginate --slurp -f query='
@@ -20,7 +20,7 @@ PRIOR_REVIEW_PAGES=$(gh api graphql --paginate --slurp -f query='
       pullRequest(number:$num) {
         reviews(first:100, after:$endCursor) {
           pageInfo { hasNextPage endCursor }
-          nodes { id databaseId state submittedAt body }
+          nodes { id databaseId state submittedAt body author { login } }
         }
       }
     }
@@ -33,19 +33,21 @@ PRIOR_REVIEWS_JSON=$(printf '%s' "$PRIOR_REVIEW_PAGES" \
            else error("unexpected review pages") end') \
   || { echo "prior review pages unreadable; stop before choosing a posting branch" >&2; exit 1; }
 
-PRIOR_REVIEW_NODE_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r '
+VIEWER=$(gh api user -q .login) && [ -n "$VIEWER" ] \
+  || { echo "viewer lookup failed; stop before choosing a posting branch" >&2; exit 1; }
+PRIOR_REVIEW_NODE_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "$VIEWER" '
     [.data.repository.pullRequest.reviews.nodes[]
-     | select(.body | test("<!-- review-pr:run"))]
+     | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .id // empty
   ')
-PRIOR_REVIEW_DB_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r '
+PRIOR_REVIEW_DB_ID=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "$VIEWER" '
     [.data.repository.pullRequest.reviews.nodes[]
-     | select(.body | test("<!-- review-pr:run"))]
+     | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .databaseId // empty
   ')
-PRIOR_REVIEW_STATE=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r '
+PRIOR_REVIEW_STATE=$(printf '%s' "$PRIOR_REVIEWS_JSON" | jq -r --arg viewer "$VIEWER" '
     [.data.repository.pullRequest.reviews.nodes[]
-     | select(.body | test("<!-- review-pr:run"))]
+     | select((.author.login // "") == $viewer and (.body | test("<!-- review-pr:run")))]
     | sort_by(.submittedAt) | last | .state // empty
   ')
 ```
@@ -57,6 +59,7 @@ Before selecting a branch, derive `CURRENT_THREADED_FINDING_IDS` from the `ids.j
 - when `IS_SELF_REVIEW=true`, the cache's `last_posted_verdict` equals the current semantic verdict;
 - every ID in `CURRENT_THREADED_FINDING_IDS` has exactly one `posted_comments` entry with non-empty `github_thread_id`, `review_node_id == PRIOR_REVIEW_NODE_ID`, and `review_database_id == PRIOR_REVIEW_DB_ID`;
 - no `ids.json` entry has tier `existing`: a kept correction ships only in its thread reply, which needs a pending review.
+- no `ids.json` entry carries `supersedes`: its outdated thread needs a new thread and a reply in a pending review.
 
 Treat missing ownership fields, multiple matches, an unvalidated cache contract, a self-review semantic-verdict mismatch, or a monolithic publication as not thread-complete. Query each cached thread ID and require it to belong to the candidate review before reuse; any absent, mismatched, or inconclusive thread makes the current run a fresh review.
 
@@ -147,8 +150,8 @@ UPDATE_RESP=$(jq -n \
       variables: {id: $id, body: $body}}' \
   | gh api graphql --input -)
 
-if echo "$UPDATE_RESP" | jq -e '.errors' >/dev/null \
-   || [ "$(echo "$UPDATE_RESP" | jq -r '.data.updatePullRequestReviewBody.pullRequestReview.id // empty')" = "" ]; then
+if printf '%s\n' "$UPDATE_RESP" | jq -e '.errors' >/dev/null \
+   || [ "$(printf '%s\n' "$UPDATE_RESP" | jq -r '.data.updatePullRequestReviewBody.pullRequestReview.id // empty')" = "" ]; then
   echo "updatePullRequestReviewBody returned an ambiguous result: $UPDATE_RESP" >&2
   ROLLING_RECONCILE_REQUIRED=true
 else
@@ -207,6 +210,28 @@ For each entry, in order, with `INDEX` from 0:
 
 Report every outcome on the terminal block's Thread replies line. Recovery fallbacks that post a monolithic review attach no replies.
 
+## Step 5-superseded: point outdated threads at their replacement
+
+Runs after Step 5-replies, or after Phase B when it does not run, and before Phase C, for each `ids.json` entry of tier `line` or `file` that carries `supersedes`. A finding that only repeats an outdated thread would otherwise leave two open threads for one defect. Rolling, blocked-by-open-threads, and monolithic posts open no new thread, so they skip this step and leave the outdated thread for the next run.
+
+1. Take the new thread's first comment `databaseId`: for a `file` entry, the `THREAD_COMMENT_ID` Phase B recorded against its `finding_id`; for a `line` entry, the Phase A read-back comment at its `path`, `line`, and frozen `line_comments.json` body. The new thread URL is `https://github.com/<owner>/<repo>/pull/<number>#discussion_r<databaseId>`.
+2. For each superseded thread, re-read its comments as in Step 5-replies item 1. Skip it, recorded `already-superseded`, when a `VIEWER` comment outside a `PENDING` review already carries `review-pr:superseded`, and recorded `left open (human reply)` when it holds any human reply, old or new, as defined in `phase1-timeline-state.md`; never reply on or resolve that thread, even when it is also `already-superseded`. Otherwise attach this reply to the pending review, so it publishes with the verdict. The `review-pr:` marker keeps Phase 1 from reading it as a human reply:
+
+   ```bash
+   SUPERSEDED_RESP=$(jq -n \
+       --arg reviewId "${REVIEW_NODE_ID:?}" --arg threadId "${SUPERSEDED_THREAD_ID:?}" \
+       --arg sha "${CURRENT_HEAD:?}" --arg url "${NEW_THREAD_URL:?}" --arg id "${FINDING_ID:?}" \
+       '{query: "mutation($reviewId: ID!, $threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewId: $reviewId, pullRequestReviewThreadId: $threadId, body: $body}) { comment { databaseId } } }",
+         variables: {reviewId: $reviewId, threadId: $threadId, body: "Still present at \($sha[0:7]); tracked in \($url).\n\n<!-- review-pr:superseded by=\($id) -->"}}' \
+     | gh api graphql --input -)
+   ```
+
+3. Read the reply back exactly as Step 5-replies item 3 does, matching the `review-pr:superseded by=<finding_id>` marker on that thread. `confirmed-absent` is reported and skips 8g's attached set for that thread, which a later 8g picks up as a leftover; `reconcile-required` blocks Phase C.
+
 ### 8f. Resolve accepted dispute threads
 
 After Phase C or Step 4-rolling confirmed the review, resolve every `accepted` entry's thread, whether or not its thread reply attached: the review body already answers it. Resolve every open viewer-owned thread that matches it too, per "Match findings to `/review-pr` threads" in `phase1-timeline-state.md`: a withdrawn finding leaves no duplicate open, and none of them counts in the next run's `OPEN_BLOCKERS`. Use 8d's preflight, mutation, read-back, and outcome rules; resolving creates no review. Leave a thread open, recorded `left open (new reply)`, when its fresh comments hold a human reply, as defined in `phase1-timeline-state.md`, that the timeline lacked as last rebuilt (Phase 1, or Step 0a in `github-posting.md`); the next run reads it. `correction` and `needs-pointer` threads stay open for the author. A failure here never changes the verdict or the posted review, and an `accepted` thread whose resolve failed still stays out of the next run's `OPEN_BLOCKERS` through `ANSWERED_COMMENTS`.
+
+### 8g. Resolve superseded threads
+
+After Phase C or Step 4-rolling confirmed the review, resolve every thread Step 5-superseded recorded `attached` or `already-superseded`, plus every unresolved viewer-owned thread in the Phase 1 timeline whose comments carry a `VIEWER` `review-pr:superseded` reply outside a `PENDING` review, which an earlier run failed to resolve. It also handles each leftover whose superseded reply never landed: an unresolved, outdated, viewer-owned thread with no human reply and no `review-pr:superseded` reply whose `marker_id` matches an unresolved, non-outdated viewer-owned thread. Post Step 5-superseded item 2's reply on it without `pullRequestReviewId`, so it publishes on its own, with the matching open thread's first comment as `NEW_THREAD_URL`. Read a standalone reply back from that thread's complete comments, not a pending review: exactly one `VIEWER` comment outside a `PENDING` review carrying its `review-pr:superseded by=<finding_id>` marker confirms it, none is `confirmed-absent`, and more than one or an inconclusive read is `reconcile-required`. Resolve it only once the reply is confirmed. This runs on the rolling path too, and whether or not this run's `ids.json` carries `supersedes`. A thread with no `review-pr:finding` marker has no ID to match, so it is superseded only when critic-verify lists it in a new finding's `supersedes`, or in a dropped or body-posted finding's list that reached `CARRIED_SUPERSEDES`. First add each thread a Step 1 `supersedes is dropped` warning names to `CARRIED_SUPERSEDES`, with that warning's finding ID and the confirmed review's `#pullrequestreview-<id>` URL as carrier. Each `CARRIED_SUPERSEDES` thread that is still unresolved, outdated, viewer-owned, and free of human replies and of a `review-pr:superseded` reply gets the same standalone reply, with the entry's carrier as `NEW_THREAD_URL` and its finding ID, then the same standalone read-back and resolve. Use 8d's preflight, mutation, read-back, and outcome rules. Immediately before each resolve, re-read the thread's comments: any human reply, as defined in `phase1-timeline-state.md`, leaves it open, recorded `left open (human reply)`. Report `<s> outdated threads superseded` on the Thread replies line, which then prints even when `DISPUTE_REPLIES` is empty. A failed resolve never changes the verdict: log it as `superseded, resolve failed (<reason>)` and leave the thread as it is. Being outdated, it stays out of `OPEN_BLOCKERS`, and its `review-pr:superseded` reply puts it in the next run's 8g set, so no state field tracks the retry.

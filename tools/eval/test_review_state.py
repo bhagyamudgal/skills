@@ -23,7 +23,7 @@ HAS_RUBY = shutil.which("ruby") is not None
 
 
 def finding(**overrides):
-    return {"id": "9c4f2a8b1e", "file": "src/upsert.ts", "enclosing_symbol": "upsertBundle",
+    return {"id": "20ee1869cb", "file": "src/upsert.ts", "enclosing_symbol": "upsertBundle",
             "rule_class": "silent-failure", "status": "active", **overrides}
 
 
@@ -32,8 +32,11 @@ def state(**overrides):
             "last_round": 13, "findings": [finding()], **overrides}
 
 
-def gh_reviews(*bodies, returncode=0, stderr=""):
-    stdout = json.dumps({"reviews": [{"body": body} for body in bodies]})
+VIEWER = "me"
+
+
+def gh_reviews(*bodies, returncode=0, stderr="", author=VIEWER):
+    stdout = json.dumps({"reviews": [{"author": {"login": author}, "body": body} for body in bodies]})
     return subprocess.CompletedProcess(["gh"], returncode, stdout=stdout, stderr=stderr)
 
 
@@ -49,6 +52,19 @@ class StateFileTest(unittest.TestCase):
 
 
 class HighestPostedRoundTest(unittest.TestCase):
+    def setUp(self):
+        viewer = mock.patch.object(review_state, "viewer_login", return_value=VIEWER)
+        viewer.start()
+        self.addCleanup(viewer.stop)
+
+    def test_another_accounts_markers_do_not_count(self):
+        reviews = subprocess.CompletedProcess(["gh"], 0, stderr="", stdout=json.dumps({"reviews": [
+            {"author": {"login": "other-reviewer"}, "body": "<!-- review-pr:run sha=abc round=9 -->"},
+            {"author": {"login": VIEWER}, "body": "<!-- review-pr:run sha=def round=2 -->"},
+            {"author": None, "body": "<!-- review-pr:run sha=ghi round=7 -->"}]}))
+        with mock.patch.object(review_state.subprocess, "run", return_value=reviews):
+            self.assertEqual(review_state.highest_posted_round(REPO, PR), 2)
+
     def test_takes_the_highest_marker_across_every_review(self):
         reviews = gh_reviews("<!-- review-pr:run sha=abc round=13 -->", "<!-- review-pr:run sha=def round=1 -->", None, "LGTM")
         with mock.patch.object(review_state.subprocess, "run", return_value=reviews):
@@ -62,6 +78,12 @@ class HighestPostedRoundTest(unittest.TestCase):
     def test_no_marker_reads_as_round_zero(self):
         with mock.patch.object(review_state.subprocess, "run", return_value=gh_reviews("LGTM")):
             self.assertEqual(review_state.highest_posted_round(REPO, PR), 0)
+
+    def test_viewer_lookup_failure_raises_instead_of_counting_every_account(self):
+        with mock.patch.object(review_state, "viewer_login", side_effect=review_state.StateError("gh api user failed")):
+            with mock.patch.object(review_state.subprocess, "run", return_value=gh_reviews("<!-- review-pr:run sha=abc round=9 -->", author="other")):
+                with self.assertRaisesRegex(review_state.StateError, "gh api user failed"):
+                    review_state.highest_posted_round(REPO, PR)
 
     def test_missing_gh_raises_instead_of_a_traceback(self):
         with mock.patch.object(review_state.subprocess, "run", side_effect=FileNotFoundError):
@@ -92,6 +114,18 @@ class HighestPostedRoundTest(unittest.TestCase):
     def test_marker_format_round_trips(self):
         marker = review_state.run_marker("a" * 40, 14)
         self.assertEqual(review_state.RUN_MARKER_ROUND.findall(marker), ["14"])
+
+
+class ViewerLoginTest(unittest.TestCase):
+    def test_viewer_login_reads_the_gh_user(self):
+        login = subprocess.CompletedProcess(["gh"], 0, stdout="me\n", stderr="")
+        with mock.patch.object(review_state.subprocess, "run", return_value=login) as run:
+            self.assertEqual((review_state.viewer_login(), run.call_args.args[0]), ("me", ["gh", "api", "user", "--jq", ".login"]))
+
+    def test_failed_viewer_lookup_raises_instead_of_counting_every_account(self):
+        with mock.patch.object(review_state.subprocess, "run", return_value=gh_reviews(returncode=1, stderr="HTTP 401")):
+            with self.assertRaisesRegex(review_state.StateError, "gh api user failed: HTTP 401"):
+                review_state.viewer_login()
 
 
 class CurrentRoundTest(StateFileTest):
@@ -358,6 +392,11 @@ class WriteTest(StateFileTest):
         with self.assertRaisesRegex(review_state.StateError, r"findings\[0\]\.id must be the 10-hex"):
             review_state.write_state(self.path, state(findings=[finding(id="S1")]))
 
+    def test_invented_id_is_rejected_with_the_computed_one(self):
+        with self.assertRaisesRegex(review_state.StateError, r"findings\[0\]\.id a1b2c3d4e5 is not the ID of its file, enclosing_symbol and rule_class; "
+                                                             r"write 20ee1869cb, as review_state.py id prints, and pass --drop a1b2c3d4e5"):
+            review_state.write_state(self.path, state(findings=[finding(id="a1b2c3d4e5")]))
+
     def test_missing_identity_field_is_rejected(self):
         with self.assertRaisesRegex(review_state.StateError, r"findings\[0\]\.rule_class is required"):
             review_state.write_state(self.path, state(findings=[finding(rule_class="")]))
@@ -379,6 +418,128 @@ class WriteTest(StateFileTest):
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [self.path.name])
 
 
+class MigrateIdsTest(StateFileTest):
+    def stored_findings(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))["findings"]
+
+    def test_invented_id_is_recomputed_before_the_run_reads_it(self):
+        self.store(state(findings=[finding(id="a1b2c3d4e5")]))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), [entry["id"] for entry in self.stored_findings()]),
+                         ((["a1b2c3d4e5"], []), ["20ee1869cb"]))
+
+    def test_collision_keeps_the_more_specific_status(self):
+        self.store(state(findings=[finding(), finding(id="a1b2c3d4e5", status="resolved")]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        self.assertEqual([(entry["id"], entry["status"]) for entry in self.stored_findings()], [("20ee1869cb", "resolved")])
+
+    def test_collision_keeps_the_losing_entry_fields(self):
+        invented = finding(id="a1b2c3d4e5", status="resolved", round_first_seen=3,
+                           class_sites=[{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": False}])
+        hashed = finding(github_thread_id="PRRT_x", round_first_seen=1,
+                         class_sites=[{"site": "b.ts::off", "handled": True}])
+        self.store(state(findings=[hashed, invented]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        [entry] = self.stored_findings()
+        self.assertEqual((entry["status"], entry["github_thread_id"], entry["round_first_seen"], entry["class_sites"]),
+                         ("resolved", "PRRT_x", 1, [{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": True}]))
+
+    def test_collision_with_an_unhandled_site_keeps_the_open_status(self):
+        resolved = finding(id="a1b2c3d4e5", status="resolved", class_sites=[{"site": "a.ts::on", "handled": True}])
+        active = finding(status="active", class_sites=[{"site": "a.ts::on", "handled": False}, {"site": "b.ts::off", "handled": False}])
+        self.store(state(findings=[active, resolved]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        [entry] = self.stored_findings()
+        self.assertEqual((entry["status"], entry["class_sites"]),
+                         ("active", [{"site": "a.ts::on", "handled": True}, {"site": "b.ts::off", "handled": False}]))
+
+    def test_entry_without_identity_is_dropped(self):
+        self.store(state(findings=[finding(), {"id": "S1", "status": "active"}]))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), len(self.stored_findings())), ((["S1"], []), 1))
+
+    def test_collision_with_malformed_class_sites_fails_closed(self):
+        self.store(state(findings=[finding(class_sites="src/upsert.ts::upsertBundle"), finding(id="a1b2c3d4e5", class_sites=[])]))
+        with self.assertRaisesRegex(review_state.StateError, "stored finding a1b2c3d4e5 collides with 20ee1869cb, and one of them has class_sites"):
+            review_state.migrate_ids(self.path, REPO, PR)
+        self.assertEqual(self.stored_findings()[0]["class_sites"], "src/upsert.ts::upsertBundle")
+
+    def test_state_without_pr_or_repo_takes_them_from_the_arguments(self):
+        stored = state(findings=[finding(id="a1b2c3d4e5")])
+        del stored["pr"], stored["repo"]
+        self.store(stored)
+        review_state.migrate_ids(self.path, REPO, PR)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["pr"], saved["repo"], saved["findings"][0]["id"]), (PR, REPO, "20ee1869cb"))
+
+    def test_state_naming_another_pr_is_still_refused(self):
+        self.store(state(pr=PR + 1, findings=[finding(id="a1b2c3d4e5")]))
+        with self.assertRaisesRegex(review_state.StateError, "belongs to"):
+            review_state.migrate_ids(self.path, REPO, PR)
+
+    def test_migration_reads_the_state_only_once_it_holds_the_lock(self):
+        self.store(state(findings=[finding(id="a1b2c3d4e5")]))
+        directory = os.open(self.path.parent, os.O_RDONLY)
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        outcome = []
+        migration = threading.Thread(target=lambda: outcome.append(review_state.migrate_ids(self.path, REPO, PR)), daemon=True)
+        migration.start()
+        migration.join(0.5)
+        was_waiting = migration.is_alive()
+        self.store(state(findings=[finding(id="a1b2c3d4e5"), finding(id="b2c3d4e5f6", file="src/pdf.ts")]))
+        os.close(directory)
+        migration.join(5)
+        self.assertEqual((was_waiting, outcome, [entry["id"] for entry in self.stored_findings()]),
+                         (True, [(["a1b2c3d4e5", "b2c3d4e5f6"], [])], ["20ee1869cb", review_state.finding_id("src/pdf.ts", "upsertBundle", "silent-failure")]))
+
+    def test_correct_state_is_left_untouched(self):
+        self.store(state())
+        before = self.path.read_text(encoding="utf-8")
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.read_text(encoding="utf-8")), (([], []), before))
+
+    def test_missing_state_writes_nothing(self):
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.path.exists()), (([], []), False))
+
+    def test_stored_finding_without_an_id_records_no_phantom_drop(self):
+        without_id = finding(file="src/pdf.ts")
+        del without_id["id"]
+        self.store(state(findings=[finding(), without_id]))
+        self.assertEqual(review_state.migrate_ids(self.path, REPO, PR), ([], []))
+
+    def test_round_zero_state_still_migrates(self):
+        self.store(state(last_round=0, findings=[finding(id="a1b2c3d4e5")]))
+        review_state.migrate_ids(self.path, REPO, PR)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual((saved["last_round"], saved["findings"][0]["id"]), (0, "20ee1869cb"))
+
+    def test_collision_reports_the_thread_id_it_drops(self):
+        self.store(state(findings=[finding(github_thread_id="PRRT_kept"), finding(id="a1b2c3d4e5", github_thread_id="PRRT_dropped")]))
+        self.assertEqual((review_state.migrate_ids(self.path, REPO, PR), self.stored_findings()[0]["github_thread_id"]),
+                         ((["a1b2c3d4e5"], [("PRRT_dropped", "20ee1869cb")]), "PRRT_kept"))
+
+    def test_non_string_thread_id_is_not_reported_as_dropped(self):
+        self.store(state(findings=[finding(github_thread_id=["PRRT_x"]), finding(id="a1b2c3d4e5", github_thread_id="PRRT_other")]))
+        self.assertEqual(review_state.migrate_ids(self.path, REPO, PR), (["a1b2c3d4e5"], [("PRRT_other", "20ee1869cb")]))
+
+
+class NoFileFindingTest(StateFileTest):
+    def test_rendered_id_round_trips_through_write_and_id(self):
+        render_spec = importlib.util.spec_from_file_location("render_review", pathlib.Path(review_state.__file__).with_name("render_review.py"))
+        render_review = importlib.util.module_from_spec(render_spec)
+        render_spec.loader.exec_module(render_review)
+        review = json.loads(json.dumps(render_review.EXAMPLE))
+        review["findings"][0].update(file=None, line=None, enclosing_symbol="<module>", rule_class="shallow-reuse-check", severity="Minor")
+        review.update(verdict="approve", senior_approval={"approved": True, "reason": "Only a Minor note remains."})
+        self.assertEqual(render_review.validate(review), [])
+        rendered = render_review.render(review, "", {"pr": PR, "head_sha": "a" * 40, "round": 1})["ids.json"][0]["finding_id"]
+        review_state.write_state(self.path, state(findings=[finding(id=rendered, file="", enclosing_symbol="<module>", rule_class="shallow-reuse-check")]))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            review_state.main(["id", "--path", "", "--symbol", "<module>", "--rule-class", "shallow-reuse-check"])
+        self.assertEqual((self.stored_id(), out.getvalue().strip()), (rendered, rendered))
+
+    def stored_id(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))["findings"][0]["id"]
+
+
 class MainTest(StateFileTest):
     def run_main(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -390,6 +551,10 @@ class MainTest(StateFileTest):
         self.store(state(last_round=1))
         with mock.patch.object(review_state, "highest_posted_round", return_value=13):
             self.assertEqual(self.run_main("round", "--repo", REPO, "--pr", str(PR), "--file", str(self.path))[:2], (0, "14\n"))
+
+    def test_id_prints_the_hash_of_file_symbol_and_rule_class(self):
+        self.assertEqual(self.run_main("id", "--path", "src/upsert.ts", "--symbol", "upsertBundle", "--rule-class", "silent-failure")[:2],
+                         (0, "20ee1869cb\n"))
 
     def test_write_problem_exits_two(self):
         source = pathlib.Path(self.tmp.name) / "new.json"

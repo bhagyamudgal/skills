@@ -46,7 +46,7 @@ means V2 dropped that entry. Re-check it inline rather than reading silence as s
 
 For each remaining finding:
 
-1. Compute `id = sha1(<file>::<enclosing_symbol>::<rule_class>).hexdigest()[:10]`.
+1. Compute `id` with `python3 "${CLAUDE_SKILL_DIR:?}/scripts/review_state.py" id --path "$file" --symbol "$enclosing_symbol" --rule-class "$rule_class"`, one call per finding in a single shell loop, quoting each value and passing `--path ""` for a finding with no file. Never write the ID by hand.
    - If subagent failed to emit `Rule-class:` or `Enclosing-symbol:`, synthesize: `enclosing_symbol = "<module>"`, `rule_class` = the Issue's words lowercased, with stop-words removed, every character outside `[a-z0-9]` stripped, and words left empty dropped, then the first 3 hyphen-joined, so it matches the renderer's slug pattern; `unclassified` when no word remains. Log a warning so the prompt can be tuned.
 
 2. Look up `id` in `PRIOR_STATE.findings`. If a match exists with `status in {resolved, dismissed, wontfix}`:
@@ -57,7 +57,7 @@ For each remaining finding:
 
    - **`status in {dismissed, wontfix}`** → DROP, log `prior-state suppression, <status> in round <round_resolved>: "<dismissal_reason>"`. Exception: a finding step 3 marked `answered-correction` stays and becomes `active`, and so does any match against an `origin: pre-existing` entry that step 4.57 now marks `introduced`, held through step 3 or not.
 
-3. A finding this step keeps, `regression` or `active`, that carries no `thread_id` and is not a `Prior-finding-correction` posts a new thread only when no `/review-pr` thread it matches under critic step 3's rule is open, leaving out threads marked `origin=pre-existing`, which step 4.57 already ruled on. Other authors' threads never stop it here, since step 3 already ruled on them. While a matched `/review-pr` thread is still open, that thread already carries it, so drop the finding as `already reported in prior review` and keep its state.
+3. A finding this step keeps, `regression` or `active`, that carries no `thread_id` and is not a `Prior-finding-correction` posts a new thread only when no `/review-pr` thread it matches under critic step 3's rule is open, leaving out threads marked `origin=pre-existing`, which step 4.57 already ruled on. Other authors' threads never stop it here, since step 3 already ruled on them. While a matched `/review-pr` thread is still open, that thread already carries it, so drop the finding as `already reported in prior review` and keep its state. Open here means unresolved and not outdated: a finding that posts keeps the `supersedes` list critic step 3 gave it, and a dropped one adds each listed thread to `CARRIED_SUPERSEDES`, rebuilt each time this step runs, for step 8g in `github-posting-rerun.md`, with the finding's `id` and the open thread's first comment URL as carrier.
 
 4. Report every finding's state as exactly one of: `active`, `resolved` (with commit), `dismissed` (with reason), `wontfix` (with reason), `regression`. The enum is closed, and it is the only status vocabulary that appears in output, logs, or comments.
 
