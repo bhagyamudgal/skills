@@ -387,7 +387,7 @@ This matters most for long-lived branch promotions such as dev to main, where a 
 
 ### PR and commit hygiene
 
-- **Close every review thread you fix.** After the fix commit is pushed, reply on that thread with the commit SHA and what changed, then resolve the conversation. Leave one open only when you disagree with it, and say why in the reply.
+- **Close every review thread you answer.** After a fix commit is pushed, reply on that thread with the commit SHA and what changed, then resolve the conversation. Resolve a thread you disagree with too, after a reply that says why. The reply is the record, and an open thread keeps review bots requesting changes.
 - **Never open a PR by hand. Invoke `/file-pr`.** It owns the preconditions, base-branch discovery, title and body standards, and issue linking. This is a hard rule in the same class as `/done`.
 - **Put one logical change in each commit.** Never mix a refactor, feature, and bug fix in the same commit.
 - **Commit messages explain why, not what.** The diff already shows what changed.
@@ -453,3 +453,5 @@ Driver priority for web automation and UI verification:
 On every driver, snapshot again before each interaction because refs go stale. The "Driver priority" section of the `browser-qa` skill holds each driver's call sequence and the Playwright to T3 mapping. Read it when you need them.
 
 For a UI verification run, invoke `browser-qa`. It owns the recording of every run and the before-and-after evidence a PR carries when the change alters UI or API behavior. Attach only synthetic or redacted evidence, or evidence I explicitly approved for publishing.
+
+Capture every QA screenshot and video with the UI in English, whether or not it goes in a PR, unless I ask for another language. Check the page language before the first capture. An app that stores the language per user can ignore the URL locale, so switch the QA user's language setting and restore it afterward.
