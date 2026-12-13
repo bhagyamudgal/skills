@@ -86,7 +86,7 @@ class Rules(unittest.TestCase):
             self.assertTrue(hasattr(rule["regex"], "search"), rule["name"])
 
     def test_ai_vocabulary(self):
-        self.assertEqual(self._count("We must delve into the crucial tapestry.",
+        self.assertEqual(self._count("We must delve into the crucial testament.",
                                      "ai-vocabulary"), 3)
         self.assertEqual(self._count("We read the file and fixed the bug.",
                                      "ai-vocabulary"), 0)
@@ -278,7 +278,9 @@ class RuleDataFixes(unittest.TestCase):
         self.assertEqual(scored["rules"]["fancy-synonym"]["count"], 1)
 
     def test_a_partially_parsed_vocabulary_is_rejected(self):
-        clipped = "**AI vocabulary.** delve. Replace with plain words. Also: leverage, robust."
+        clipped = ("7. No AI vocabulary: additionally, crucial, delve, enhance, foster, "
+                   "landscape, pivotal, showcase, testament, underscore, vibrant,\n"
+                   "   brand-new-term.\n")
         self.assertIsNone(slop_score.extract_live_vocabulary(clipped))
 
 
@@ -332,13 +334,14 @@ class Delta(unittest.TestCase):
 
 class DriftExtraction(unittest.TestCase):
     def test_parses_the_live_rule_shape(self):
-        text = ("7. **AI vocabulary.** Additionally, crucial, delve, enduring, enhance, "
-                "garner, interplay, intricate, landscape (abstract), pivotal, showcase, "
-                "vibrant. Replace with plain words.\n")
+        text = ("5. No vague attributions.\n"
+                "7. No AI vocabulary: additionally, crucial, delve, enhance, foster, "
+                "landscape, pivotal, showcase, testament, underscore, vibrant.\n"
+                "8. Say \"is\" or \"has\", not \"serves as\".\n")
         self.assertEqual(
             slop_score.extract_live_vocabulary(text),
-            {"additionally", "crucial", "delve", "enduring", "enhance", "garner",
-             "interplay", "intricate", "landscape", "pivotal", "showcase", "vibrant"})
+            {"additionally", "crucial", "delve", "enhance", "foster", "landscape",
+             "pivotal", "showcase", "testament", "underscore", "vibrant"})
 
     def test_returns_none_when_the_shape_moved(self):
         self.assertIsNone(slop_score.extract_live_vocabulary("no such rule here"))
@@ -347,7 +350,7 @@ class DriftExtraction(unittest.TestCase):
         """A stand-in for the installed unslop, so the gate can be tested anywhere."""
         path = pathlib.Path(tempfile.mkdtemp(prefix="drift-live-")) / "SKILL.md"
         path.write_text(
-            "7. **AI vocabulary.** " + ", ".join(sorted(terms)) + ". Replace with plain words.\n")
+            "7. No AI vocabulary: " + ", ".join(sorted(terms)) + ".\n")
         self.addCleanup(shutil.rmtree, path.parent, ignore_errors=True)
         return path
 
@@ -361,20 +364,20 @@ class DriftExtraction(unittest.TestCase):
     def test_a_removed_live_term_fails_the_drift_check(self):
         """The one-way check exited 0 when the live skill dropped a term, leaving it vendored
         and still scoring text the rule no longer calls a tell."""
-        live = {"additionally", "crucial", "delve", "enduring", "enhance",
-                "garner", "interplay", "intricate", "pivotal"}
+        live = {"additionally", "crucial", "delve", "enhance", "foster",
+                "pivotal", "showcase", "testament", "underscore"}
         self._with_snapshot(live | {"zzz-no-longer-live"})
         self.assertEqual(slop_score.check_drift(self._synthetic_live(live)), 1)
 
     def test_an_added_live_term_fails_the_drift_check(self):
-        live = {"additionally", "crucial", "delve", "enduring", "enhance",
-                "garner", "interplay", "intricate", "pivotal", "brand-new-term"}
+        live = {"additionally", "crucial", "delve", "enhance", "foster",
+                "pivotal", "showcase", "testament", "underscore", "brand-new-term"}
         self._with_snapshot(live - {"brand-new-term"})
         self.assertEqual(slop_score.check_drift(self._synthetic_live(live)), 1)
 
     def test_a_matching_snapshot_passes_without_an_installed_unslop(self):
-        live = {"additionally", "crucial", "delve", "enduring", "enhance",
-                "garner", "interplay", "intricate", "pivotal"}
+        live = {"additionally", "crucial", "delve", "enhance", "foster",
+                "pivotal", "showcase", "testament", "underscore"}
         self._with_snapshot(live)
         self.assertEqual(slop_score.check_drift(self._synthetic_live(live)), 0)
 
