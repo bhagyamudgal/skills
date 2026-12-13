@@ -246,7 +246,7 @@ Match the diff's **added and removed lines**, case-sensitively, against the patt
 
 ```
 accountId | account_id | tenantId | tenant_id | organizationId | orgId | @UseGuards | @Roles | @Public | req\.user | hasAccess | canAccess | isAuthorized | authorize\( | Forbidden | createHmac | timingSafeEqual | bcrypt | jsonwebtoken | jwt\. | dangerouslySetInnerHTML | innerHTML | queryRawUnsafe | executeRawUnsafe | sql\.raw | child_process
-| (^|[^.\w])exec\( | execFile | execSync | \bspawn\( | spawnSync | shell: *true | shell\s*=\s*True | os\.system | createHash\(\s*['"](md5|sha1|MD5|SHA1) | hashlib\.(md5|sha1)\( | createCipheriv | createSign | "preinstall": | "postinstall":
+| (^|[^.\w])exec\( | execFile | execSync | \bspawn\( | spawnSync | Popen\( | shell: *true | shell: *['"] | shell\s*=\s*True | os\.system | os\.popen | createHash\(\s*['"](md5|sha1|MD5|SHA1) | hashlib\.(md5|sha1)\( | hashlib\.new\(\s*['"](md5|sha1|MD5|SHA1) | createCipheriv | createSign | "preinstall": | "install": | "postinstall": | "preprepare": | "prepare": | "postprepare": | "prepublishOnly":
 ```
 
 If either matches, set `INCLUDE_SECURITY_REVIEWER = true` and keep the matched paths and patterns as `SENSITIVE_HITS` for the Subagent 4 prompt.
