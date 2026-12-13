@@ -175,9 +175,10 @@ When a trigger fires, write 2 or 3 sentences explaining what you tried, what fai
 
 ## Honest completion reporting
 
-When reporting work as done:
+When reporting work as done, or telling me what you found:
 
 - **Separate verified facts from assumptions.** State exactly what you ran and what you only inspected. "Type-check passes, ran 3 tests" is honest. "Should work" is not.
+- **Check each claim before you state it.** This covers every reply that says what code, config or a system does, a comparison, an audit or an answer to a question included. A claim is a fact once you opened the line or ran the command in this session, and the reply cites that file and line or that output. Reread each cited line before you send. A file's name, one sample and your memory give a guess. Label a guess unverified and say what would check it. "Every", "never" and "only" need a search of the whole set. "A has it, B lacks it" needs the same check on both sides.
 - **Report browser coverage for UI changes.** If you did not open the change in a browser, say so. Type checks do not prove feature correctness.
 - **Close a gap before you report it.** A skipped check, a browser you did not open, or rows you did not fetch is work to do, not a line in the report. Report every gap that remains and mark the ones that need me. Never end a reply on an offer ("want me to", "say the word") for work the request already covers.
 - **Name known gaps.** If you skipped edge cases, list them. Do not hide them in the hope that the user will miss them.
