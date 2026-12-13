@@ -20,21 +20,13 @@ printf '%s' "$(readlink -- "<declared-symlink>")" | git hash-object -t blob --st
 
 A declared path absent from the worktree is a deletion and carries no mode or blob. Immediately after you create the snapshot below, derive the same manifest from its immutable tree with `git ls-tree -r -z <tree> -- <declared paths>` and require an exact match. Every declared present path sits at its manifest mode and blob and every declared deletion stays absent before you accept the tree hash. A path, mode, or blob mismatch means content changed after scope accounting. Discard the snapshot result and restart this section from the new bytes.
 
-An empty declared set means the task changed no Git content. Skip the construction below and set **Verified content snapshot** to `not-applicable`. Otherwise, after the reverse scope check passes, compute a deterministic content snapshot from `HEAD` plus the declared paths alone. From the repository root, create a temporary directory, use a nonexistent index path inside it for every index operation, and pass the declared paths as the function's arguments:
+An empty declared set means the task changed no Git content. Skip the construction below and set **Verified content snapshot** to `not-applicable`. Otherwise, after the reverse scope check passes, compute a deterministic content snapshot from `HEAD` plus the declared paths alone. From the repository root, create a temporary directory, use a nonexistent index path inside it for every index operation, and pass the declared paths as the function's arguments. The block runs as written in bash and in zsh:
 
 ```bash
 create_verified_snapshot() (
   test "$#" -gt 0 || return 1
   snapshot_directory=$(mktemp -d) || return 1
   snapshot_index="$snapshot_directory/index"
-  cleanup_snapshot() {
-    cleanup_status=0
-    test ! -e "$snapshot_index" || unlink "$snapshot_index" || cleanup_status=1
-    test ! -e "$snapshot_index.lock" || unlink "$snapshot_index.lock" || cleanup_status=1
-    rmdir -- "$snapshot_directory" || cleanup_status=1
-    return "$cleanup_status"
-  }
-  trap 'snapshot_status=$?; trap - EXIT; cleanup_snapshot || snapshot_status=1; exit "$snapshot_status"' EXIT
 
   GIT_INDEX_FILE="$snapshot_index" git read-tree HEAD || return 1
 
@@ -60,8 +52,6 @@ create_verified_snapshot() (
   snapshot=$(GIT_INDEX_FILE="$snapshot_index" git write-tree) || return 1
   test -n "$snapshot" || return 1
 
-  cleanup_snapshot || return 1
-  trap - EXIT
   printf '%s\n' "$snapshot" || return 1
 )
 
@@ -71,7 +61,7 @@ if ! verified_content_snapshot=$(create_verified_snapshot "${declared_paths[@]}"
 fi
 ```
 
-Record `$verified_content_snapshot` only after the reverse scope check passes for every declared path and every changed hunk or logical change within it. Every index operation uses the isolated temporary index, so the real index stays untouched. `GIT_INDEX_FILE` redirects the index but not the object database, which is shared. Only the declared paths are ever hashed with `git hash-object -w`, so undeclared worktree content is never written into the repository. The command fails closed if setup, hashing, staging, tree creation, or cleanup fails. Its exit trap removes the temporary index on both success and failure. The snapshot is `HEAD` plus exactly the declared paths. It carries their current bytes where they exist and their removal where they were deleted. External-only work uses its target currency and read-back ledger instead of a Git snapshot.
+Record `$verified_content_snapshot` only after the reverse scope check passes for every declared path and every changed hunk or logical change within it. Every index operation uses the isolated temporary index, so the real index stays untouched. `GIT_INDEX_FILE` redirects the index but not the object database, which is shared. Only the declared paths are ever hashed with `git hash-object -w`, so undeclared worktree content is never written into the repository. The command fails closed if setup, hashing, staging, or tree creation fails. It leaves the temporary directory for the operating system to clear. A cleanup step would put `unlink` and `rmdir` in the block, and Claude Code's removal check denies the whole command when those sit inside a `bash -c` wrapper (#146). The snapshot is `HEAD` plus exactly the declared paths. It carries their current bytes where they exist and their removal where they were deleted. External-only work uses its target currency and read-back ledger instead of a Git snapshot.
 
 Someone deciding what to do next reads every prose cell below. Write it with no em or en dashes. `unslop` carries the rest of the rules where it is installed.
 

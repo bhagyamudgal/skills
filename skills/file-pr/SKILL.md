@@ -55,13 +55,13 @@ Recompute the card instead of trusting its label:
 - fresh authoritative read-back of every mixed external target matches its recorded target, version, and fields; and
 - the card satisfies `done`'s `ready-to-publish` rule.
 
-Immediately before scope validation, run `done`'s alternate-index construction through `git write-tree`. Before its cleanup, run the candidate diff:
+Immediately before scope validation, rerun `done`'s alternate-index construction and require the tree it prints to match **Verified content snapshot**. Then run the candidate diff against that tree:
 
 ```bash
-GIT_INDEX_FILE="$snapshot_index" git diff --cached --no-ext-diff <merge-base> --
+git diff --no-ext-diff <merge-base> <verified-content-snapshot> --
 ```
 
-Require the snapshot to match **Verified content snapshot**. Account every changed hunk or logical change to one verified request row. Anything outside those rows is the stop-and-ask case in `CLAUDE.md`. Then run `done`'s index cleanup.
+Account every changed hunk or logical change to one verified request row. Anything outside those rows is the stop-and-ask case in `CLAUDE.md`.
 
 For an initial publication card whose **Existing PR URL** is `not-applicable`, require `HEAD` to equal **Pre-verification head** and **Expected append-only commits** to be `none`. For a superseding existing-PR card, require the recorded append-only transition and post-commit content seal from `done` to match current `HEAD` and **Verified content snapshot**. Another commit is forbidden. A changed request, base, unexpected head, or content snapshot makes the card stale. Return to `done` on any mismatch.
 
