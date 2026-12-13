@@ -278,8 +278,9 @@ class RuleDataFixes(unittest.TestCase):
         self.assertEqual(scored["rules"]["fancy-synonym"]["count"], 1)
 
     def test_a_partially_parsed_vocabulary_is_rejected(self):
-        clipped = ("7. No AI vocabulary: additionally, crucial, delve,\n"
-                   "   enhance, foster, landscape, pivotal, showcase, testament.\n")
+        clipped = ("7. No AI vocabulary: additionally, crucial, delve, enhance, foster, "
+                   "landscape, pivotal, showcase, testament, underscore, vibrant,\n"
+                   "   brand-new-term.\n")
         self.assertIsNone(slop_score.extract_live_vocabulary(clipped))
 
 

@@ -170,7 +170,7 @@ MIN_PLAUSIBLE_VOCABULARY = 8
 
 def extract_live_vocabulary(text):
     """Pull unslop rule 7's word list out of the live SKILL.md, or None if its shape moved."""
-    match = re.search(r"^7\. No AI vocabulary:(.+)$", text, re.MULTILINE)
+    match = re.search(r"^7\. No AI vocabulary:(.+)\.[ \t]*$", text, re.MULTILINE)
     if not match:
         return None
     terms = set()
