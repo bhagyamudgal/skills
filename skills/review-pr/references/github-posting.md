@@ -73,7 +73,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/render_review.py" <review.json> --diff <sta
   --out <new render dir> --repo <owner>/<repo> --pr <number> --head-sha <CURRENT_HEAD> --round <CURRENT_ROUND>
 ```
 
-`--example` prints a valid input file plus an `_entry_shapes` key showing a `blockers`, `resolved`, `replies`, and `answered` entry; drop that key before rendering. Fill `verdict`, `senior_approval`, `goal`, `summary`, every surviving finding with its state `finding_id`, its `rule_class`, its 2-3 sentence `explanation` and its `trigger_path`, `blockers` on the blocked-by-open-threads path from Phase 3 step 8 (one per `OPEN_BLOCKERS` entry, never a duplicate thread, with `line` omitted for a thread that has none), `resolved` on a re-review, `replies` from `DISPUTE_REPLIES`, `thread_id` on a kept `answered-correction` whose `DISPUTE_REPLIES` entry is `correction` (the disputed thread it keeps: no second thread posts, and the correction reply carries the finding's full comment), `answers_in_body_only: true` instead when the invoking prompt asks for answers in the review rather than in thread replies (then no finding keeps a thread), and `answered` from `ANSWERED_COMMENTS` (`comment_id`, `kind`) so the marker carries forward. A finding that proposes no code change takes `N/A (no code change proposed)` for `class_sites`. Text fields carry no em or en dash; source text quoted from the issue or the diff goes in backticks and stays as you found it. A non-zero exit lists every problem on stderr. Fix the JSON and render again into a new directory; an output file is never edited by hand. The renderer also reads the PR's `review-pr:run` markers and refuses a `--round` at or below the highest one. That refusal means Phase 1 was skipped or its round misread: rerun the state load in `${CLAUDE_SKILL_DIR}/references/phase1-timeline-state.md` and render with its `CURRENT_ROUND`, never a hand-picked number. The one exception is the Step 7 supplemental review in `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md`, which renders with `--supplemental` and the round of the review it completes.
+`--example` prints a valid input file plus an `_entry_shapes` key showing a `blockers`, `resolved`, `replies`, and `answered` entry; drop that key before rendering. Fill `verdict`, `senior_approval`, `goal`, `summary`, every surviving finding with its `enclosing_symbol` and `rule_class` (the renderer computes `finding_id` from `file`, `enclosing_symbol`, and `rule_class`, rejects an input `finding_id` that differs, and writes the computed one to `ids.json`, which Phase 4 writes to state), its 2-3 sentence `explanation` and its `trigger_path`, `blockers` on the blocked-by-open-threads path from Phase 3 step 8 (one per `OPEN_BLOCKERS` entry, never a duplicate thread, with `line` omitted for a thread that has none), `resolved` on a re-review, `replies` from `DISPUTE_REPLIES`, `thread_id` on a kept `answered-correction` whose `DISPUTE_REPLIES` entry is `correction` (the disputed thread it keeps: no second thread posts, and the correction reply carries the finding's full comment), `supersedes` on a finding critic step 3 gave outdated threads to replace, `answers_in_body_only: true` instead when the invoking prompt asks for answers in the review rather than in thread replies (then no finding keeps a thread), and `answered` from `ANSWERED_COMMENTS` (`comment_id`, `kind`) so the marker carries forward. A finding that proposes no code change takes `N/A (no code change proposed)` for `class_sites`. Text fields carry no em or en dash; source text quoted from the issue or the diff goes in backticks and stays as you found it. A non-zero exit lists every problem on stderr. Fix the JSON and render again into a new directory; an output file is never edited by hand. The renderer also reads the viewer's `review-pr:run` markers on the PR and refuses a `--round` at or below the highest one. That refusal means Phase 1 was skipped or its round misread: rerun the state load in `${CLAUDE_SKILL_DIR}/references/phase1-timeline-state.md` and render with its `CURRENT_ROUND`, never a hand-picked number. The one exception is the Step 7 supplemental review in `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md`, which renders with `--supplemental` and the round of the review it completes.
 
 The renderer writes `summary.md`, `line_comments.json`, `file_level.json`, `monolithic.md`, `ids.json`, and `replies.json` (each reply body ends with its `review-pr:reply` marker; Step 5-replies attaches them to the pending review). With any reply, `summary.md` ends with an `### Answers to replies` section, which `monolithic.md` repeats before its finding details, so the review itself answers every dispute even when no thread reply posts. Every summary with a reply or a prior answer ends with one `<!-- review-pr:answered <id>=<kind> ... -->` marker that Phase 1 reads as `ANSWERED_COMMENTS`. It writes the `review-pr:run` marker, labels findings by severity (`C`, `S`, `M`, `m`), computes the severity badges from introduced findings, lists pre-existing findings under `### Pre-existing`, and never emits a `Filtered out` section. It routes each finding against the staged diff: a line inside a diff hunk on the post-image side becomes a line-level thread (REST, Phase A), a finding in a diff file with no `line` a file-level thread (GraphQL, Phase B), and a finding whose line falls outside every hunk, a finding with no file (shown as `*(general)*`) or with a file outside the diff (shown with its path) the body fallback. On the blocked-by-open-threads path every finding goes to the body. Each demotion prints on stderr. `ids.json` maps every `finding_id` to the label and tier this round gave it (tier `existing`, with its `thread_id`, for a correction that keeps its disputed thread and posts nothing new), and its `line` entries appear in the same order as `line_comments.json`, which is how Step 8b ties each posted line comment back to its `finding_id`. Phase 4 write-back reads labels from it. Body fallback is the only acceptable reason for a finding to lack its own thread. Never use it to work around an API error (Step 7 in `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md` covers that).
 
@@ -101,7 +101,7 @@ without them; `none, pure addition` is a valid `Inverse risk`.
 
 ## Step 3: Freeze the rendered files
 
-Freeze the files Step 1 rendered from the staged `diff.full.patch`. No fetch: the OID check and posting guards already cover movement since Phase 1. Freeze the rendered files and their SHA-256 digests. `file_level.json` is the posting ledger: Phase B posts and reconciles each exact frozen entry rather than rebuilding a path/body from live findings. Refresh the PR URL, base and current head SHA, and any prior review's ID, state, body, author, and submitted time. Invoke `preflight-mutations` immediately before Step 4 or Step 4-rolling (in `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md`) performs the posting batch's first mutation. Pass those target guards, all frozen payload paths and digests, every surviving finding ID, each `replies.json` thread and answered comment ID, the semantic verdict, `IS_SELF_REVIEW`, `REVIEW_EVENT`, line/file targets, prior review ID or new-review action, subsequent add/submit/resolve targets, and the originating `/review-pr` request as the authorization source. Apply its result contract before continuing.
+Freeze the files Step 1 rendered from the staged `diff.full.patch`. No fetch: the OID check and posting guards already cover movement since Phase 1. Freeze the rendered files and their SHA-256 digests. `file_level.json` is the posting ledger: Phase B posts and reconciles each exact frozen entry rather than rebuilding a path/body from live findings. Refresh the PR URL, base and current head SHA, and any prior review's ID, state, body, author, and submitted time. Invoke `preflight-mutations` immediately before Step 4 or Step 4-rolling (in `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md`) performs the posting batch's first mutation. Pass those target guards, all frozen payload paths and digests, every surviving finding ID, each `replies.json` thread and answered comment ID, every `supersedes` thread ID in `ids.json`, the semantic verdict, `IS_SELF_REVIEW`, `REVIEW_EVENT`, line/file targets, prior review ID or new-review action, subsequent add/submit/resolve targets, and the originating `/review-pr` request as the authorization source. Apply its result contract before continuing.
 
 ---
 
@@ -123,8 +123,8 @@ REVIEW_RESP=$(jq -n \
     '{body: $body, commit_id: $commit_id, comments: $comments[0]}' \
   | gh api "repos/<owner>/<repo>/pulls/<number>/reviews" --method POST --input -)
 
-REVIEW_NODE_ID=$(echo "$REVIEW_RESP" | jq -r '.node_id // empty')
-REVIEW_DB_ID=$(echo "$REVIEW_RESP" | jq -r '.id // empty')
+REVIEW_NODE_ID=$(printf '%s\n' "$REVIEW_RESP" | jq -r '.node_id // empty')
+REVIEW_DB_ID=$(printf '%s\n' "$REVIEW_RESP" | jq -r '.id // empty')
 
 if [ -z "$REVIEW_NODE_ID" ] || [ -z "$REVIEW_DB_ID" ]; then
   echo "Phase A returned no node_id/id. Full response:" >&2
@@ -156,11 +156,11 @@ THREAD_RESP=$(jq -n \
       variables: {reviewId: $reviewId, path: $entries[0][$index].path, body: $entries[0][$index].body}}' \
   | gh api graphql --input -)
 
-THREAD_NODE_ID=$(echo "$THREAD_RESP" | jq -r '.data.addPullRequestReviewThread.thread.id // empty')
-THREAD_COMMENT_ID=$(echo "$THREAD_RESP" | jq -r '.data.addPullRequestReviewThread.thread.comments.nodes[0].databaseId // empty')
+THREAD_NODE_ID=$(printf '%s\n' "$THREAD_RESP" | jq -r '.data.addPullRequestReviewThread.thread.id // empty')
+THREAD_COMMENT_ID=$(printf '%s\n' "$THREAD_RESP" | jq -r '.data.addPullRequestReviewThread.thread.comments.nodes[0].databaseId // empty')
 
 # gh api graphql exits 0 even when GraphQL returns errors. Check both .errors AND thread.id
-if echo "$THREAD_RESP" | jq -e '.errors' >/dev/null \
+if printf '%s\n' "$THREAD_RESP" | jq -e '.errors' >/dev/null \
    || [ -z "$THREAD_NODE_ID" ] || [ -z "$THREAD_COMMENT_ID" ]; then
   echo "Phase B failed on thread $((ATTACHED_THREADS + 1)). Response: $THREAD_RESP" >&2
   # → reconcile the thread before Step 7 in `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md`
@@ -171,7 +171,7 @@ fi
 
 Loop **sequentially, not in parallel**: thread order in the submitted review follows call order. Capture each returned `thread.id` and `comments.nodes[0].databaseId` for caching.
 
-When the frozen `replies.json` is non-empty, run Step 5-replies in `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md` next, before Phase C.
+When the frozen `replies.json` is non-empty, run Step 5-replies in `${CLAUDE_SKILL_DIR}/references/github-posting-rerun.md` next, before Phase C. When an `ids.json` entry of tier `line` or `file` carries `supersedes`, run Step 5-superseded there too, after Step 5-replies.
 
 An ambiguous thread result stops the sequential loop and requires an authoritative query of that review's threads for the exact review ID, path, and frozen comment body. Reconcile the result back to the one frozen `(finding ID, path, body)` ledger entry; do not substitute another finding merely because its path matches. One exact match captures its IDs against that finding ID, increments `ATTACHED_THREADS`, and resumes the loop. Confirmed absence permits Step 7 in `${CLAUDE_SKILL_DIR}/references/github-posting-recovery.md` without incrementing; multiple matches or inconclusive state blocks posting. Never retry the thread or enter recovery while its placement is unresolved.
 
@@ -188,9 +188,9 @@ SUBMIT_RESP=$(gh api graphql -f query='
   }
 ' -f reviewId="$REVIEW_NODE_ID" -f event="$REVIEW_EVENT")
 
-SUBMIT_RESPONSE_ID=$(echo "$SUBMIT_RESP" | jq -r '.data.submitPullRequestReview.pullRequestReview.databaseId // empty')
-SUBMIT_RESPONSE_STATE=$(echo "$SUBMIT_RESP" | jq -r '.data.submitPullRequestReview.pullRequestReview.state // empty')
-SUBMIT_RESPONSE_HAS_ERRORS=$(echo "$SUBMIT_RESP" | jq -r 'has("errors")')
+SUBMIT_RESPONSE_ID=$(printf '%s\n' "$SUBMIT_RESP" | jq -r '.data.submitPullRequestReview.pullRequestReview.databaseId // empty')
+SUBMIT_RESPONSE_STATE=$(printf '%s\n' "$SUBMIT_RESP" | jq -r '.data.submitPullRequestReview.pullRequestReview.state // empty')
+SUBMIT_RESPONSE_HAS_ERRORS=$(printf '%s\n' "$SUBMIT_RESP" | jq -r 'has("errors")')
 
 SUBMIT_READBACK=$(gh api graphql -f query='
   query($reviewId: ID!) {
@@ -200,11 +200,11 @@ SUBMIT_READBACK=$(gh api graphql -f query='
   }
 ' -f reviewId="$REVIEW_NODE_ID")
 
-if echo "$SUBMIT_READBACK" | jq -e '.errors' >/dev/null \
-   || [ "$(echo "$SUBMIT_READBACK" | jq -r '.data.node.id // empty')" != "$REVIEW_NODE_ID" ] \
-   || [ "$(echo "$SUBMIT_READBACK" | jq -r '.data.node.databaseId // empty')" != "$REVIEW_DB_ID" ] \
-   || [ "$(echo "$SUBMIT_READBACK" | jq -r '.data.node.state // empty')" != "$REQUIRED_REVIEW_STATE" ] \
-   || [ "$(echo "$SUBMIT_READBACK" | jq -r '.data.node.submittedAt // empty')" = "" ] \
+if printf '%s\n' "$SUBMIT_READBACK" | jq -e '.errors' >/dev/null \
+   || [ "$(printf '%s\n' "$SUBMIT_READBACK" | jq -r '.data.node.id // empty')" != "$REVIEW_NODE_ID" ] \
+   || [ "$(printf '%s\n' "$SUBMIT_READBACK" | jq -r '.data.node.databaseId // empty')" != "$REVIEW_DB_ID" ] \
+   || [ "$(printf '%s\n' "$SUBMIT_READBACK" | jq -r '.data.node.state // empty')" != "$REQUIRED_REVIEW_STATE" ] \
+   || [ "$(printf '%s\n' "$SUBMIT_READBACK" | jq -r '.data.node.submittedAt // empty')" = "" ] \
    || { [ -n "$SUBMIT_RESPONSE_ID" ] && [ "$SUBMIT_RESPONSE_ID" != "$REVIEW_DB_ID" ]; } \
    || { [ -n "$SUBMIT_RESPONSE_STATE" ] && [ "$SUBMIT_RESPONSE_STATE" != "$REQUIRED_REVIEW_STATE" ]; }; then
   echo "Phase C read-back did not confirm $REQUIRED_REVIEW_STATE. Response: $SUBMIT_READBACK" >&2
@@ -312,7 +312,7 @@ On the blocked-by-open-threads path the finding has no thread: file the issue an
 
 ### 8e. Update `.claude/review-state/<pr>.json`
 
-Steps 8d and 8f live in `github-posting-rerun.md`. 8d runs on re-runs only. 8f resolves accepted dispute threads and runs whenever `replies.json` is non-empty, after this step.
+Steps 8d, 8f and 8g live in `github-posting-rerun.md`. 8d runs on re-runs only. 8f resolves accepted dispute threads and runs whenever `replies.json` is non-empty, after this step. 8g resolves the outdated threads Step 5-superseded answered, plus any an earlier run superseded but failed to resolve, and runs on every re-run.
 
 `references/finding-state-phase4.md` is the single source of truth for what Phase 4 writes: the full entry shape, which fields are required, and every status transition. Follow its "Phase 4: write back" section; do NOT reconstruct the entry shape from this file. An entry written without `file`, `enclosing_symbol`, and `rule_class` breaks the next round's ID computation, and one written without the cascade fields silently disables the next round's regression sweep.
 

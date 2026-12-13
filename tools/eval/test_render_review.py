@@ -144,7 +144,7 @@ class SummaryShapeTest(unittest.TestCase):
 
     def test_non_blocking_note_names_only_new_findings(self):
         review = minor_only_approve()
-        review["findings"].append(finding(finding_id="aa11bb22cc", severity="Serious", origin="pre-existing", blame="abc1234"))
+        review["findings"].append(finding(enclosing_symbol="loadAccount", severity="Serious", origin="pre-existing", blame="abc1234"))
         self.assertIn("Every new finding is Minor", render(review)["summary.md"])
 
     def test_minor_comment_header_says_non_blocking(self):
@@ -269,16 +269,16 @@ class RoutingTest(unittest.TestCase):
 
     def test_ids_map_state_ids_to_labels_and_tiers(self):
         self.assertEqual(render(example())["ids.json"],
-                         [{"finding_id": "3f2a9c1d7e", "label": "S1", "tier": "line", "file": PATH, "line": 42}])
+                         [{"finding_id": "57ae8c892a", "label": "S1", "tier": "line", "file": PATH, "line": 42}])
 
 
 class FindingOrderTest(unittest.TestCase):
     def test_labels_follow_severity_then_input_order(self):
         review = example()
-        review["findings"] = [finding(severity="Minor", issue="a."), finding(severity="Critical", issue="b."),
-                              finding(severity="Minor", issue="c.")]
+        review["findings"] = [finding(severity="Minor", enclosing_symbol="a"), finding(severity="Critical", enclosing_symbol="b"),
+                              finding(severity="Minor", enclosing_symbol="c")]
         self.assertEqual([(e["label"], e["finding_id"]) for e in render(review)["ids.json"]],
-                         [("C1", "3f2a9c1d7e"), ("m1", "3f2a9c1d7e"), ("m2", "3f2a9c1d7e")])
+                         [("C1", "9c8be533a0"), ("m1", "13f7fef474"), ("m2", "d3a520e0b8")])
 
     def test_pre_existing_shares_severity_counters_after_introduced(self):
         review = example()
@@ -300,7 +300,7 @@ class CommentShapeTest(unittest.TestCase):
 
     def test_comment_carries_the_finding_marker(self):
         body = render(example())["line_comments.json"][0]["body"]
-        self.assertIn("<!-- review-pr:finding id=3f2a9c1d7e rule=hardcoded-fallback -->", body)
+        self.assertIn("<!-- review-pr:finding id=57ae8c892a rule=hardcoded-fallback -->", body)
 
     def test_missing_rule_class_is_rejected(self):
         review = example()
@@ -320,7 +320,7 @@ class CommentShapeTest(unittest.TestCase):
         review["findings"] = [finding(line=None)]
         entry = render(review)["file_level.json"][0]
         self.assertEqual((entry["finding_id"], entry["label"], entry["path"], entry["body"].startswith("🟠 **Serious**")),
-                         ("3f2a9c1d7e", "S1", PATH, True))
+                         ("57ae8c892a", "S1", PATH, True))
 
     def test_pre_existing_comment_carries_marker_and_blame(self):
         review = example()
@@ -520,7 +520,7 @@ class KeptCorrectionTest(unittest.TestCase):
 
     def test_ids_record_the_kept_thread(self):
         self.assertEqual(render(kept_correction())["ids.json"],
-                         [{"finding_id": "3f2a9c1d7e", "label": "S1", "tier": "existing", "file": PATH, "line": 42,
+                         [{"finding_id": "57ae8c892a", "label": "S1", "tier": "existing", "file": PATH, "line": 42,
                            "thread_id": "PRRT_disputed"}])
 
     def test_kept_correction_stays_in_the_findings_table(self):
@@ -546,7 +546,7 @@ class KeptCorrectionTest(unittest.TestCase):
 
     def test_two_findings_keeping_one_thread_are_rejected(self):
         review = kept_correction()
-        review["findings"].append(finding(finding_id="aaaaaaaaaa", thread_id="PRRT_disputed"))
+        review["findings"].append(finding(enclosing_symbol="loadAccount", thread_id="PRRT_disputed"))
         self.assertIn("thread PRRT_disputed is kept by more than one finding", render_review.validate(review))
 
     def test_body_only_answers_keep_no_thread(self):
@@ -587,6 +587,79 @@ class KeptCorrectionTest(unittest.TestCase):
         review["findings"][0]["thread_id"] = "S1"
         self.assertIn("findings[0].thread_id must be the PRRT_ node ID of the disputed thread it keeps",
                       render_review.validate(review))
+
+
+def superseding(*thread_ids):
+    review = example()
+    review["findings"] = [finding(supersedes=list(thread_ids))]
+    return review
+
+
+class SupersededThreadTest(unittest.TestCase):
+    def test_ids_carry_the_outdated_threads_a_new_thread_replaces(self):
+        self.assertEqual(render(superseding("PRRT_outdated"))["ids.json"][0]["supersedes"], ["PRRT_outdated"])
+
+    def test_superseding_finding_still_posts_its_own_thread(self):
+        self.assertEqual(len(render(superseding("PRRT_outdated"))["line_comments.json"]), 1)
+
+    def test_body_tier_finding_drops_supersedes_with_a_warning(self):
+        review = superseding("PRRT_outdated")
+        review["findings"][0]["line"] = 7
+        outputs = render(review)
+        self.assertEqual(("supersedes" in outputs["ids.json"][0], outputs["ids.json"][0]["tier"], len(render_review.dropped_supersedes(outputs, review))),
+                         (False, "body", 1))
+
+    def test_body_tier_warning_names_the_threads_8g_carries(self):
+        review = superseding("PRRT_outdated")
+        review["findings"][0]["line"] = 7
+        self.assertIn("step 8g carries PRRT_outdated", render_review.dropped_supersedes(render(review), review)[0])
+
+    def test_threaded_finding_warns_nothing(self):
+        review = superseding("PRRT_outdated")
+        self.assertEqual(render_review.dropped_supersedes(render(review), review), [])
+
+    def test_finding_without_supersedes_carries_no_key(self):
+        self.assertNotIn("supersedes", render(example())["ids.json"][0])
+
+    def test_superseding_review_validates(self):
+        self.assertEqual(render_review.validate(superseding("PRRT_outdated")), [])
+
+    def test_label_shaped_superseded_thread_is_rejected(self):
+        self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
+                      render_review.validate(superseding("S1")))
+
+    def test_empty_supersedes_is_rejected(self):
+        self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
+                      render_review.validate(superseding()))
+
+    def test_object_in_supersedes_is_a_shape_error_not_a_crash(self):
+        self.assertIn("findings[0].supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces",
+                      render_review.validate(superseding({})))
+
+    def test_list_thread_id_is_a_shape_error_not_a_crash(self):
+        review = example()
+        review["findings"][0]["thread_id"] = []
+        self.assertIn("findings[0].thread_id must be the PRRT_ node ID of the disputed thread it keeps", render_review.validate(review))
+
+    def test_kept_correction_cannot_supersede(self):
+        review = kept_correction()
+        review["findings"][0]["supersedes"] = ["PRRT_outdated"]
+        self.assertIn("findings[0] keeps a disputed thread, so it posts no new thread to supersede outdated ones",
+                      render_review.validate(review))
+
+    def test_one_thread_superseded_twice_is_rejected(self):
+        review = superseding("PRRT_outdated")
+        review["findings"].append(finding(enclosing_symbol="loadAccount", supersedes=["PRRT_outdated"]))
+        self.assertIn("thread PRRT_outdated is superseded by more than one finding", render_review.validate(review))
+
+    def test_one_thread_listed_twice_in_one_finding_is_rejected(self):
+        self.assertIn("findings[0].supersedes names thread PRRT_outdated more than once",
+                      render_review.validate(superseding("PRRT_outdated", "PRRT_outdated")))
+
+    def test_thread_both_kept_and_superseded_is_rejected(self):
+        review = kept_correction()
+        review["findings"].append(finding(enclosing_symbol="loadAccount", supersedes=["PRRT_disputed"]))
+        self.assertIn("thread PRRT_disputed is both kept and superseded", render_review.validate(review))
 
 
 class ValidationTest(unittest.TestCase):
@@ -701,12 +774,37 @@ class ValidationTest(unittest.TestCase):
     def test_duplicate_finding_ids_are_rejected(self):
         review = example()
         review["findings"] = [finding(), finding(severity="Minor")]
-        self.assertIn("finding_id 3f2a9c1d7e appears more than once", render_review.validate(review))
+        self.assertIn("finding_id 57ae8c892a appears more than once; one file, enclosing_symbol and rule_class is one finding, so merge them",
+                      render_review.validate(review))
 
     def test_label_shaped_finding_id_is_rejected(self):
         review = example()
         review["findings"][0]["finding_id"] = "S1"
-        self.assertTrue(any("10-hex state ID" in p for p in render_review.validate(review)))
+        self.assertTrue(any("is not the ID of its file, enclosing_symbol and rule_class" in p for p in render_review.validate(review)))
+
+    def test_invented_finding_id_is_rejected_with_the_computed_one(self):
+        review = example()
+        review["findings"][0]["finding_id"] = "a1b2c3d4e5"
+        self.assertIn("findings[0].finding_id 'a1b2c3d4e5' is not the ID of its file, enclosing_symbol and rule_class; "
+                      "omit it, or write 57ae8c892a, as review_state.py id prints", render_review.validate(review))
+
+    def test_matching_finding_id_is_accepted(self):
+        review = example()
+        review["findings"][0]["finding_id"] = "57ae8c892a"
+        self.assertEqual(render_review.validate(review), [])
+
+    def test_renderer_computes_the_id_from_file_symbol_and_rule_class(self):
+        self.assertEqual(render(example())["ids.json"][0]["finding_id"], "57ae8c892a")
+
+    def test_missing_enclosing_symbol_is_rejected(self):
+        review = example()
+        del review["findings"][0]["enclosing_symbol"]
+        self.assertIn("findings[0].enclosing_symbol is required", render_review.validate(review))
+
+    def test_finding_without_file_hashes_an_empty_path(self):
+        review = example()
+        review["findings"][0].update(file=None, line=None, enclosing_symbol="<module>", rule_class="shallow-reuse-check")
+        self.assertEqual(render(review)["ids.json"][0]["finding_id"], render_review.review_state.finding_id("", "<module>", "shallow-reuse-check"))
 
     def test_multiline_blocker_is_rejected(self):
         review = example()

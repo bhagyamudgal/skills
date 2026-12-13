@@ -38,6 +38,10 @@ at the deletion point, or report it file-level when the whole file was deleted.
    Rule-class: auth-bypass.
 6. Crypto and sessions. No hand-rolled crypto, no fast hash for passwords, token expiry and
    audience checked. Rule-class: auth-bypass.
+7. Supply chain and process execution. A spawned process gets an argument array, never a
+   shell string built from input; a new install script or dependency runs only code the
+   repo controls. Rule-class: injection-risk. A hash used for integrity or identity is not
+   MD5 or SHA-1. Rule-class: weak-hash.
 
 Every finding cites the changed line that introduces or exposes it, names who can exploit
 it (an anonymous user, any logged-in user, a user of another tenant), and states the data

@@ -66,12 +66,12 @@ cleanup_pending_review() {
     }
   ' -f id="$REVIEW_NODE_ID") || return 2
 
-  if echo "$readback" | jq -e '.errors' >/dev/null; then
+  if printf '%s\n' "$readback" | jq -e '.errors' >/dev/null; then
     echo "Pending review cleanup read-back was inconclusive: $out / $readback" >&2
     return 2
   fi
 
-  if [ "$(echo "$readback" | jq -r '.data.node.id // empty')" != "" ]; then
+  if [ "$(printf '%s\n' "$readback" | jq -r '.data.node.id // empty')" != "" ]; then
     echo "Pending review cleanup did not land or changed ambiguously: $out / $readback" >&2
     return 1
   fi

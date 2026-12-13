@@ -520,7 +520,7 @@ When every required lane is verified, materialize the exact fix content as the `
 
 ## Phase 7: Reply + resolve on GitHub (main)
 
-This skill never reads or writes `/review-pr`'s cache (`~/.claude/skills/review-pr/cache/`). It resolves threads on GitHub, and `/review-pr`'s next run sees them through its GraphQL prior-review timeline fetch.
+This skill never reads or writes `/review-pr`'s cache (`~/.claude/review-state/cache/`). It resolves threads on GitHub, and `/review-pr`'s next run sees them through its GraphQL prior-review timeline fetch.
 
 Replying and resolving threads is this phase's entire GitHub footprint. The review's own `CHANGES_REQUESTED` state stays exactly as CodeRabbit left it. CodeRabbit clears it itself on its next auto-re-review, once the user pushes.
 

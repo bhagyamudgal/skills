@@ -25,7 +25,7 @@ SEVERITY_PREFIX = {"Critical": "C", "Serious": "S", "Moderate": "M", "Minor": "m
 BLOCKING_SEVERITIES = ["Critical", "Serious", "Moderate"]
 VERDICT_EMOJI = {"approve": "✅", "request-changes": "❌"}
 ORIGINS = ["introduced", "pre-existing"]
-FINDING_REQUIRED = ["finding_id", "severity", "category", "rule_class", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
+FINDING_REQUIRED = ["enclosing_symbol", "severity", "category", "rule_class", "issue", "explanation", "why", "trigger_path", "fix", "inverse_risk", "class_sites"]
 RESOLVED_REQUIRED = ["label", "location", "issue", "round", "commit"]
 BLOCKER_REQUIRED = ["path", "author", "issue"]
 REPLY_TEXT_REQUIRED = {"accepted": ["location", "reason"], "correction": ["location", "quote", "evidence"], "needs-pointer": ["location"]}
@@ -38,6 +38,7 @@ DETAILS_IN_COMMENTS = "*Details in review comments below.*"
 DETAILS_BELOW = "*Details below.*"
 NON_BLOCKING_NOTE = "Every new finding is Minor and non-blocking. None of them holds this PR."
 NON_BLOCKING_MARKER = "<!-- review-pr:blocking=false -->"
+THREAD_TIERS = ["line", "file"]
 RULE_CLASS_PATTERN = r"[a-z0-9][a-z0-9+._-]*"
 NEEDS_POINTER_TEXT = "I'm keeping this finding open. Your reply doesn't name a test, doc, issue, or file:line I can check against the code. Reply with one, as a new comment rather than an edit, and the next review run re-checks the finding."
 
@@ -48,11 +49,11 @@ EXAMPLE = {
     "summary": "The parser and writer are sound. One branch still writes a placeholder country.",
     "findings": [
         {
-            "finding_id": "3f2a9c1d7e",
             "severity": "Serious",
             "category": "Intent",
             "rule_class": "hardcoded-fallback",
             "file": "apps/backend/src/import/address.ts",
+            "enclosing_symbol": "resolveCountry",
             "line": 42,
             "issue": "A blank country cell falls back to a hardcoded country.",
             "explanation": "The fallback runs before the account country lookup, so the account default never applies.",
@@ -210,8 +211,9 @@ def is_blocking(finding):
 def finding_problems(index, finding):
     label = f"findings[{index}]"
     problems = [f"{label}.{field} is required" for field in FINDING_REQUIRED if not is_text(finding.get(field))]
-    if is_text(finding.get("finding_id")) and not re.fullmatch(r"[0-9a-f]{10}", finding["finding_id"]):
-        problems.append(f"{label}.finding_id must be the 10-hex state ID from finding-state-schema.md")
+    if "finding_id" in finding and not problems and finding["finding_id"] != computed_id(finding):
+        problems.append(f"{label}.finding_id {finding['finding_id']!r} is not the ID of its file, enclosing_symbol and rule_class; "
+                        f"omit it, or write {computed_id(finding)}, as review_state.py id prints")
     if finding.get("severity") not in SEVERITIES:
         problems.append(f"{label}.severity must be one of {SEVERITIES}")
     if finding.get("origin", "introduced") not in ORIGINS:
@@ -228,7 +230,36 @@ def finding_problems(index, finding):
         problems.append(f"{label}.rule_class must be the lowercase slug from finding-state-schema.md")
     if "thread_id" in finding and not is_thread_id(finding["thread_id"]):
         problems.append(f"{label}.thread_id must be the PRRT_ node ID of the disputed thread it keeps")
+    problems.extend(supersedes_problems(label, finding))
     return problems
+
+
+def supersedes_problems(label, finding):
+    if "supersedes" not in finding:
+        return []
+    superseded = finding["supersedes"]
+    if not isinstance(superseded, list) or not superseded or not all(is_thread_id(thread_id) for thread_id in superseded):
+        return [f"{label}.supersedes must list the PRRT_ node IDs of the outdated threads its new thread replaces"]
+    if "thread_id" in finding:
+        return [f"{label} keeps a disputed thread, so it posts no new thread to supersede outdated ones"]
+    return [f"{label}.supersedes names thread {thread_id} more than once" for thread_id in duplicates(superseded, is_thread_id)]
+
+
+def superseded_problems(review):
+    kept = {finding["thread_id"] for finding in review["findings"] if is_thread_id(finding.get("thread_id"))}
+    superseded = [thread_id for finding in review["findings"] if isinstance(finding.get("supersedes"), list)
+                  for thread_id in {item for item in finding["supersedes"] if is_thread_id(item)}]
+    problems = [f"thread {thread_id} is superseded by more than one finding" for thread_id in duplicates(superseded, is_thread_id)]
+    problems.extend(f"thread {thread_id} is both kept and superseded" for thread_id in sorted(kept & set(superseded)))
+    return problems
+
+
+def computed_id(finding):
+    return review_state.finding_id(finding.get("file") or "", finding["enclosing_symbol"], finding["rule_class"])
+
+
+def with_computed_id(finding):
+    return {**finding, "finding_id": computed_id(finding)}
 
 
 def is_thread_id(value):
@@ -337,8 +368,9 @@ def validate(review):
         return problems
     for index, finding in enumerate(review["findings"]):
         problems.extend(finding_problems(index, finding))
-    ids = [finding.get("finding_id") for finding in review["findings"]]
-    problems.extend(f"finding_id {finding_id} appears more than once" for finding_id in sorted({i for i in ids if ids.count(i) > 1 and isinstance(i, str)}))
+    ids = [computed_id(finding) for finding in review["findings"] if all(is_text(finding.get(field)) for field in ["enclosing_symbol", "rule_class"])]
+    problems.extend(f"finding_id {finding_id} appears more than once; one file, enclosing_symbol and rule_class is one finding, so merge them"
+                    for finding_id in duplicates(ids, is_text))
     for index, blocker in enumerate(review.get("blockers") or []):
         problems.extend(f"blockers[{index}].{field} is required" for field in BLOCKER_REQUIRED if not is_text(blocker.get(field)))
         problems.extend(f"blockers[{index}].{field} must be one line" for field in BLOCKER_REQUIRED if "\n" in str(blocker.get(field, "")))
@@ -348,6 +380,7 @@ def validate(review):
         problems.extend(f"resolved[{index}].{field} is required" for field in RESOLVED_REQUIRED if item.get(field) in (None, ""))
     problems.extend(replies_problems(review))
     problems.extend(kept_thread_problems(review))
+    problems.extend(superseded_problems(review))
     problems.extend(answered_problems(review))
     problems.extend(verdict_problems(review))
     problems.extend(f"{name} contains an em or en dash outside backticks; use a period or a comma"
@@ -536,7 +569,8 @@ def render(review, diff_text, meta):
     diff_files = parse_diff(diff_text)
     added_files = parse_diff(diff_text, added_only=True)
     body_only = bool(review.get("blockers"))
-    routed = [(finding, route(finding, diff_files, added_files, body_only)) for finding in assign_labels(review.get("findings") or [])]
+    findings = [with_computed_id(finding) for finding in review.get("findings") or []]
+    routed = [(finding, route(finding, diff_files, added_files, body_only)) for finding in assign_labels(findings)]
     kept = {finding["thread_id"]: finding for finding, _ in routed if finding.get("thread_id")}
     return {
         "summary.md": summary_body(review, routed, meta, DETAILS_IN_COMMENTS),
@@ -547,7 +581,9 @@ def render(review, diff_text, meta):
         "monolithic.md": monolithic_body(review, routed, meta),
         "ids.json": [{"finding_id": finding["finding_id"], "label": finding["label"], "tier": tier,
                       "file": finding.get("file"), "line": finding.get("line"),
-                      **({"thread_id": finding["thread_id"]} if tier == "existing" else {})} for finding, tier in routed],
+                      **({"thread_id": finding["thread_id"]} if tier == "existing" else {}),
+                      **({"supersedes": finding["supersedes"]} if finding.get("supersedes") and tier in THREAD_TIERS else {})}
+                     for finding, tier in routed],
         "replies.json": [{"thread_id": reply["thread_id"], "answers_comment_id": reply["answers_comment_id"], "kind": reply["kind"],
                           "body": reply_body(reply, meta["head_sha"], kept.get(reply["thread_id"]) if reply["kind"] == "correction" else None)}
                          for reply in review.get("replies") or []],
@@ -559,6 +595,12 @@ def demotions(outputs, review):
         return []
     return [f"{entry['label']} {entry['file']}:{entry['line']} falls outside every diff hunk on the post-image side (line 1 counts only when the diff adds it); re-anchor it or it posts in the body"
             for entry in outputs["ids.json"] if entry.get("line") is not None and entry["tier"] == "body"]
+
+
+def dropped_supersedes(outputs, review):
+    superseding = {computed_id(finding): finding["supersedes"] for finding in review.get("findings") or [] if finding.get("supersedes")}
+    return [f"{entry['label']} {entry['finding_id']} posts in the body, so it opens no thread to supersede outdated ones; its supersedes is dropped from ids.json, so step 8g carries {', '.join(map(str, superseding[entry['finding_id']]))}"
+            for entry in outputs["ids.json"] if entry["finding_id"] in superseding and entry["tier"] not in THREAD_TIERS]
 
 
 def size_problems(outputs):
@@ -651,7 +693,7 @@ def main(argv=None):
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 2
-    for warning in demotions(outputs, review):
+    for warning in demotions(outputs, review) + dropped_supersedes(outputs, review):
         print(warning, file=sys.stderr)
     if len(outputs["monolithic.md"]) > GITHUB_BODY_LIMIT:
         print(f"monolithic.md is over GitHub's {GITHUB_BODY_LIMIT}-character limit; a monolithic post of it would be rejected", file=sys.stderr)

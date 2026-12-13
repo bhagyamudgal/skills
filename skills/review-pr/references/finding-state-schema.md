@@ -13,7 +13,7 @@ This document defines both of `/review-pr`'s per-PR persistence files, the state
 | File | Holds | Written by |
 |---|---|---|
 | `.claude/review-state/<pr-number>.json` | Per-finding lifecycle: `active` / `resolved` / `dismissed` / `wontfix` / `regression`, plus the cascade fields | Phase 4 write-back: the only automated writer (see the writer caveat at the end of "Phase 4: write back" in `finding-state-phase4.md`) |
-| `$HOME/.claude/skills/review-pr/cache/<owner>_<repo>_<pr-number>.json` | Per-run and per-comment GitHub facts: last reviewed SHA, last posted review IDs, and `posted_comments` (for `resolveReviewThread` + dedup against re-posting) | End of Phase 4, independent of GitHub state |
+| `$HOME/.claude/review-state/cache/<owner>_<repo>_<pr-number>.json` | Per-run and per-comment GitHub facts: last reviewed SHA, last posted review IDs, and `posted_comments` (for `resolveReviewThread` + dedup against re-posting) | End of Phase 4, independent of GitHub state |
 
 `posted_comments` works alongside the state file: the cache holds per-comment GitHub IDs, the state file holds per-finding lifecycle. Both are necessary; neither is sufficient alone. The state file is the schema described first below; the cache follows under "Run-over-run cache".
 
@@ -42,7 +42,7 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
   "last_round": 6,
   "findings": [
     {
-      "id": "9c4f2a8b1e",
+      "id": "b4d3657f6e",
       "file": "src/services/upsert-bundle.helper.ts",
       "enclosing_symbol": "upsertBundle",
       "rule_class": "error-code-wrong-branch",
@@ -67,7 +67,7 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
       ]
     },
     {
-      "id": "7e2b1c9f4a",
+      "id": "b7e8c7bd8e",
       "file": "src/handlers/import-pdf.ts",
       "enclosing_symbol": "importPdfBatch",
       "rule_class": "silent-failure",
@@ -93,9 +93,9 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
 }
 ```
 
-`id` is `sha1(file::enclosing_symbol::rule_class)`, first 10 hex chars. `label_history` holds the label each round assigned, from `round_first_seen` to `last_round`. The last four fields are the cascade fields, described under "Cascade fields" below; they are required on every finding that proposes a fix.
+`id` is `sha1(file::enclosing_symbol::rule_class)`, first 10 hex chars, computed by `scripts/review_state.py id` (see the finding-ID strategy). `label_history` holds the label each round assigned, from `round_first_seen` to `last_round`. The last four fields are the cascade fields, described under "Cascade fields" below; they are required on every finding that proposes a fix.
 
-`scripts/review_state.py write` is the only writer. It checks every entry's `id`, `file`, `enclosing_symbol`, `rule_class`, and `status`, refuses a `last_round` below the stored one, a state that drops a stored finding without `--drop <id>`, a state that drops a stored top-level block, or one that names another PR. It holds a lock on the state directory from that check until it has replaced the file atomically, so a second writer is checked against the first one's saved state. It saves the input exactly as given, so build it from `review_state.py read` and keep every top-level block, `convergence` and `publication` included. `review_state.py read` converts a legacy `<pr-number>.yml` file until the first write saves JSON; after that write it is never edited again.
+`scripts/review_state.py write` is the only writer. It checks every entry's `id`, `file`, `enclosing_symbol`, `rule_class`, and `status`, refuses an `id` that is not the hash of that entry's three identity fields, refuses a `last_round` below the stored one, a state that drops a stored finding without `--drop <id>`, a state that drops a stored top-level block, or one that names another PR. It holds a lock on the state directory from that check until it has replaced the file atomically, so a second writer is checked against the first one's saved state. It saves the input exactly as given, so build it from `review_state.py read` and keep every top-level block, `convergence` and `publication` included. `review_state.py read` converts a legacy `<pr-number>.yml` file until the first write saves JSON; after that write it is never edited again.
 
 ### Field reference
 
@@ -107,7 +107,7 @@ In **cross-repo mode** (running `/review-pr` from a directory that's not the PR'
 | `updated_at` | ISO 8601 UTC | yes | Last write timestamp |
 | `last_round` | int | yes | Highest round number observed (1-indexed) |
 | `findings[].id` | string | yes | First 10 hex chars of `sha1(...)`: see ID strategy below |
-| `findings[].file` | string | yes | Repo-relative path |
+| `findings[].file` | string | yes | Repo-relative path, or `""` for a finding with no file, which `render_review.py` and `review_state.py id` hash the same way |
 | `findings[].enclosing_symbol` | string | yes | Function/class/component containing the finding |
 | `findings[].rule_class` | string | yes | 2 to 3 word slug categorizing the issue (see vocabulary below) |
 | `findings[].severity` | enum | yes | `Critical \| Serious \| Moderate \| Minor` |
@@ -190,6 +190,8 @@ One id, not a list: the single *nearest* cause. When several closed findings cou
 id = sha1(f"{file}::{enclosing_symbol}::{rule_class}").hexdigest()[:10]
 ```
 
+Never write an ID by hand: a model cannot compute SHA-1, and an invented one (`a1b2c3d4e5`) matches nothing next round. Compute it with `python3 "${CLAUDE_SKILL_DIR:?}/scripts/review_state.py" id --path "$file" --symbol "$enclosing_symbol" --rule-class "$rule_class"`, quoting each value and passing `--path ""` for a finding with no file. `render_review.py` computes the same ID for every finding it renders, rejects an input `finding_id` that differs, and writes the computed one to `ids.json`; `review_state.py write` rejects a state entry whose `id` differs.
+
 ### Why this combination
 
 - **`file`**: stable across line shifts, breaks only on file rename (acceptable, rename = legit new finding scope).
@@ -204,7 +206,7 @@ The subagent prompt MUST emit `rule_class` for every finding. Use a slug from th
 |---|---|
 | Errors / failures | `silent-failure`, `swallowed-exception`, `error-code-wrong-branch`, `unhandled-rejection`, `missing-error-wrap`, `untyped-error` |
 | Performance | `n+1-query`, `sequential-await`, `unbounded-loop`, `missing-index`, `oversized-payload` |
-| Security | `injection-risk`, `auth-bypass`, `unvalidated-input`, `secret-in-code`, `cross-tenant-leak`, `type-coercion-write` |
+| Security | `injection-risk`, `auth-bypass`, `unvalidated-input`, `secret-in-code`, `cross-tenant-leak`, `type-coercion-write`, `weak-hash` |
 | Reusability | `reimplements-existing` |
 | Schema / data | `schema-overlap`, `table-consolidation-candidate`, `cross-table-fk-mismatch` |
 | Intent | `feature-flagged-as-bug`, `out-of-scope`, `unmet-goal` |
@@ -267,6 +269,8 @@ These branches apply only after the contract-version check succeeds. A cache rec
 
    Pending-tracking check (runs before either same-head outcome): when any state entry has `origin: pre-existing` and either no `tracking_issue` or an unresolved thread, skip the replay exit and run `github-posting.md` step 8c alone for those entries. Never repost the confirmed review to get there.
 
+   Superseded check (runs before either same-head outcome): when the Phase 1 timeline holds an unresolved viewer-owned thread carrying a `VIEWER` `review-pr:superseded` reply outside a `PENDING` review, or a leftover as `github-posting-rerun.md` step 8g defines it, run step 8g alone for those threads, then continue.
+
    Reply check (runs before either same-head outcome): when Phase 1's `DISPUTE_REPLIES` is non-empty, or any thread in the Phase 1 timeline holds a human reply, as defined in `phase1-timeline-state.md`, whose `createdAt` is later than the cache's `last_posted_at` (`last_run_timestamp` when that is absent), skip both the replay exit and the direct-to-Phase-4 post and run Phase 3 fresh over the cached findings and the current timeline, as the blocker check below does. Main reads the code each disputed claim cites at the current head; Phase 2 reuse still follows the convergence gate in `SKILL.md`. Matching SHAs say nothing about a dispute posted after the cached run, and branch 2 cannot judge one at the same head, because its new-commits diff is empty. `DISPUTE_REPLIES` catches what the timestamp misses: a reply posted while the cached run was reviewing, and one a crashed run never answered. Once a review carries an answer, its `review-pr:answered` marker takes that comment out of `DISPUTE_REPLIES`, so the check stops firing.
 
    Blocker check (runs before either same-head outcome): compare live `OPEN_BLOCKERS` (Phase 1) against the cached verdict. Thread state moves without SHA movement, so matching SHAs cannot prove the verdict still holds. If blockers are open now and the cached verdict was `approve`, the cached verdict is stale: skip both the replay exit and the direct-to-Phase-4 post, run the Phase 3 verdict fresh, and post on the blocked-by-open-threads path when it fires.
@@ -308,7 +312,7 @@ Ahead of suppression, the regression sweep re-checks every entry with `status in
 **Step 4.95: Apply prior-state suppression**
 
 For each remaining finding:
-1. Compute its `id` from the subagent-emitted `(file, enclosing_symbol, rule_class)`.
+1. Compute its `id` from the subagent-emitted `(file, enclosing_symbol, rule_class)` with `review_state.py id`.
 2. Look up `id` in `PRIOR_STATE.findings`.
 3. If a match exists with `status in {resolved, dismissed, wontfix}`:
    - If `status == resolved`: verify the diff doesn't reintroduce the issue at `commit_sha_resolved..HEAD`. If reintroduced → mark as `regression`, keep the finding. Otherwise drop with reason: `prior-state suppression, resolved in round <round_resolved> (commit <commit_sha_resolved>)`.

@@ -91,7 +91,7 @@ Each rendered summary carries every prior entry forward, so a body update never 
 
 Every thread `/review-pr` posts carries `<!-- review-pr:finding id=<finding_id> rule=<rule_class> -->` in its first comment. Read it into each viewer-owned timeline entry as `marker_id` and `marker_rule`, and read `severity` from the first comment's header (`🔴 **Critical**`, `🟠 **Serious**`, `🟡 **Moderate**`, `🔵 **Minor**`).
 
-A finding **matches** a viewer-owned thread when both name the same file and any one of these holds: the same `marker_id`; the same `marker_rule` and a first comment that describes the same defect; or, for a thread posted before the marker existed, a first comment that describes the same defect on the same symbol. A rule class alone never decides a match, since one file can hold several findings of one class. The line never decides a match, because lines shift between commits. Match against every viewer-owned thread on the PR, open or resolved, from any round or commit, the current head included, so a same-commit rerun finds its own threads too. Among unresolved, non-outdated viewer-owned threads that match each other this way, the oldest is the original and every later one is a **duplicate** of it. A thread marked `origin=pre-existing` is never the original of an unmarked thread: that later thread holds the finding step 4.57 turned introduced, and it counts on its own. A thread whose earlier match was resolved or went outdated is no duplicate: it is the open original now.
+A finding **matches** a viewer-owned thread when both name the same file and any one of these holds: the same `marker_id`; the same `marker_rule` and a first comment that describes the same defect; or, for a thread posted before the marker existed, a first comment that describes the same defect on the same symbol. A rule class alone never decides a match, since one file can hold several findings of one class. The line never decides a match, because lines shift between commits. Match against every viewer-owned thread on the PR, open or resolved, from any round or commit, the current head included, so a same-commit rerun finds its own threads too. Among unresolved, non-outdated viewer-owned threads that match each other this way, the oldest is the original and every later one is a **duplicate** of it. A thread marked `origin=pre-existing` is never the original of an unmarked thread: that later thread holds the finding step 4.57 turned introduced, and it counts on its own. A thread whose earlier match was resolved or went outdated is no duplicate: it is the open original now. When a finding posts a new thread over unresolved, outdated viewer-owned matches that hold no human reply, those are **superseded**: critic step 3 lists them in the finding's `supersedes`, and Phase 4 replies on each with a link to the new thread and resolves it (Step 5-superseded and 8g in `github-posting-rerun.md`), so one finding never holds two open threads. Being outdated, they never count in `OPEN_BLOCKERS`.
 
 ### Derive `OPEN_BLOCKERS`
 
@@ -131,6 +131,8 @@ mkdir -p "$STATE_DIR"
 STATE_SCRIPT="${CLAUDE_SKILL_DIR:?}/scripts/review_state.py"
 python3 "$STATE_SCRIPT" round --repo <owner>/<repo> --pr <pr-number> --file "$STATE_FILE" \
   || { code=$?; echo "round lookup failed (exit $code); stop before reviewing" >&2; exit $code; }
+python3 "$STATE_SCRIPT" migrate-ids --repo <owner>/<repo> --pr <pr-number> --file "$STATE_FILE" \
+  || { code=$?; echo "finding ID migration failed (exit $code); stop before reviewing" >&2; exit $code; }
 HANDOFF_DIR="${STATE_FILE%.json}-handoff"
 mkdir -p "$HANDOFF_DIR"
 python3 "$STATE_SCRIPT" read --repo <owner>/<repo> --pr <pr-number> --file "$STATE_FILE" > "$HANDOFF_DIR/prior-state.json" \
@@ -138,9 +140,9 @@ python3 "$STATE_SCRIPT" read --repo <owner>/<repo> --pr <pr-number> --file "$STA
 echo "PRIOR_STATE: $HANDOFF_DIR/prior-state.json"
 ```
 
-Read the state and the round only through `review_state.py`, never with `cat`, `yq`, or a parser you write. The first line printed is `CURRENT_ROUND`, and `PRIOR_STATE` is the JSON file the last line names; each shell call starts fresh, so carry the round from this output and read that file before Phase 2. `read` writes the empty state `{pr, repo, findings: [], last_round: 0}` when this PR has none. When only a legacy `<pr-number>.yml` exists, it converts that file on every read until Phase 4 saves JSON. Exit 3 means the legacy file does not convert: follow the advice on stderr, which names the ruby version, and never write JSON over it. Exit 2 from `round` with a `gh` error on stderr is a GitHub failure: retry once, then stop and report it; the state file is untouched. Any other exit 2 names a corrupt state file or one that belongs to another PR: stop the run and report it, never delete or replace it. `round` prints one past the higher of the GitHub `review-pr:run` markers, which it fetches in full itself, and the state file's `last_round`.
+Read the state and the round only through `review_state.py`, never with `cat`, `yq`, or a parser you write. `migrate-ids` rewrites any stored `id` that is not the hash of its `file`, `enclosing_symbol`, and `rule_class`, such as one an older run invented, so this round's suppression and regression sweep match by the computed IDs; colliding entries merge per `finding-state-phase4.md` step 6, entries without identity fields drop, and stderr names each old ID. List each thread stderr says a merge dropped in the terminal report, since nothing resolves it. Its exit codes mean what `read`'s do. The first line printed is `CURRENT_ROUND`, and `PRIOR_STATE` is the JSON file the last line names; each shell call starts fresh, so carry the round from this output and read that file before Phase 2. `read` writes the empty state `{pr, repo, findings: [], last_round: 0}` when this PR has none. When only a legacy `<pr-number>.yml` exists, it converts that file on every read until Phase 4 saves JSON. Exit 3 means the legacy file does not convert: follow the advice on stderr, which names the ruby version, and never write JSON over it. Exit 2 from `round` with a `gh` error on stderr is a GitHub failure: retry once, then stop and report it; the state file is untouched. Any other exit 2 names a corrupt state file or one that belongs to another PR: stop the run and report it, never delete or replace it. `round` prints one past the higher of the viewer's own GitHub `review-pr:run` markers, which it fetches in full itself, and the state file's `last_round`.
 
-The `review-pr:run` markers on GitHub are the round every reviewer and machine shares; the state file is this machine's copy, missing on any other machine or worktree. A leftover pending review's marker counts too, so this run's summary can never equal an earlier run's draft and Phase A reconciliation never adopts that draft as its own.
+The viewer's `review-pr:run` markers on GitHub are the round every machine the viewer runs on shares; the state file is this machine's copy, missing on any other machine or worktree. Another account's markers never count. The state file and cache are keyed by repo and PR only, so two accounts on one worktree share them: the shared `last_round` can push this account's round past its own markers, and `PRIOR_STATE` holds the other account's findings too, which suppress or reopen matches as if this account had raised them. On separate machines or worktrees each account keeps its own copy. A leftover pending review's marker counts too, so this run's summary can never equal an earlier run's draft and Phase A reconciliation never adopts that draft as its own.
 
 `PRIOR_STATE.findings` is passed into Subagent 1's prompt (filtered to `status in {resolved, dismissed, wontfix}`, minus `origin: pre-existing` entries) so the reviewer suppresses already-handled findings upfront. Pre-existing entries stay reportable so Phase 3 step 4.57 can notice a later commit rewriting their line. Phase 3 step 4.95 enforces this as a safety net.
 
@@ -157,10 +159,18 @@ Then build `DISPUTE_REPLIES`, the answers Phase 4 lists in the review body and, 
 ### Run-over-run cache check
 
 ```bash
-CACHE_DIR="$HOME/.claude/skills/review-pr/cache"
+CACHE_DIR="$HOME/.claude/review-state/cache"
+LEGACY_CACHE_DIR="$HOME/.claude/skills/review-pr/cache"
 mkdir -p "$CACHE_DIR"
+if [ -d "$LEGACY_CACHE_DIR" ]; then
+  find "$LEGACY_CACHE_DIR" -maxdepth 1 -name '*.json' -exec mv -n -- {} "$CACHE_DIR"/ \;
+  find "$LEGACY_CACHE_DIR" -maxdepth 1 -name '*.json' | grep -q . \
+    && echo "legacy cache files not moved from $LEGACY_CACHE_DIR; the copies in $CACHE_DIR are used" >&2
+fi
 CACHE_FILE="$CACHE_DIR/<owner>_<repo>_<pr-number>.json"
 ```
+
+The cache lives outside the skill folder, because a skills sync reinstalls that folder and deletes anything inside it. The move runs on every run while the old folder holds `*.json` files, so an interrupted move finishes next time. A file left behind means `$CACHE_DIR` already holds that name: report the warning, keep going, and leave both files for the user.
 
 Use the `CURRENT_HEAD` pinned in Phase 1. Do not re-read it here: a fresh read can move past the stashed diff and select a cache branch for a different revision.
 

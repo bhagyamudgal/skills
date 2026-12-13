@@ -66,8 +66,8 @@ change, one field per cascade feeder. `/fix-pr-review` seeds its own inverse-ris
 and class sweep from these two lines. A finding printed without them forces the next
 skill into a full re-derivation.
 
-`Rule-class` and `Enclosing-symbol` are required too. They let the critic compute a
-stable finding ID (`sha1(file::enclosing_symbol::rule_class)`) that survives line shifts
+`Rule-class` and `Enclosing-symbol` are required too. The finding ID is computed from them by
+`scripts/review_state.py id` (`sha1(file::enclosing_symbol::rule_class)`), never written by hand, and survives line shifts
 and rewordings across review rounds. Load
 `<SKILL_DIR>/references/finding-state-schema.md` for the exact ID derivation, the
 normalization it assumes on both fields, and the `status` values a finding may carry.
