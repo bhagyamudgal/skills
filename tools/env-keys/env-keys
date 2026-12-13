@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Print the non-secret values of an env file and hide the rest. See README.md beside this file."""
+
+import re
+import sys
+from urllib.parse import urlsplit
+
+USAGE = "usage: env-keys <env-file> [KEY ...]"
+HELP_FLAGS = ("-h", "--help")
+HIDDEN = "<hidden>"
+UNSET = "<unset>"
+USAGE_EXIT = 2
+UNREADABLE_EXIT = 1
+
+BLANK_OR_COMMENT = re.compile(r"^\s*(?:#.*)?$")
+ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*?)\s*$")
+ANY_KEY = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]")
+INLINE_COMMENT = re.compile(r"\s+#(.*)$")
+CONTROL = r"[\x00-\x08\x0b-\x1f\x7f\x85\u2028\u2029]"
+CONTROL_CHARACTER = re.compile(CONTROL)
+UNREAD_LINE_BREAK = re.compile(rf"\n|{CONTROL}")
+QUOTES = "\"'`"
+QUOTE_OR_ESCAPE = re.compile(r"[\"'`\\]")
+CLOSERS = {
+    quote: re.compile(rf"^((?:[^{quote}]*[^{quote}\\])?){quote}(?:\s+#(.*))?$") for quote in QUOTES
+}
+
+SECRET_WORDS = (
+    "SECRET", "TOKEN", "PASS", "PWD", "KEY", "CREDENTIAL", "PRIVATE", "AUTH", "SIGN",
+    "SALT", "CERT", "DSN", "COOKIE", "SESSION", "JWT", "HOOK", "LICENSE", "SEED",
+    "MNEMONIC",
+)
+FLAG_VALUES = frozenset({"true", "false", "0", "1", "yes", "no", "on", "off"})
+URL_SUFFIXES = frozenset({"URL", "URI"})
+USER_SEPARATOR = "@"
+PORT = re.compile(r"[0-9]{1,5}")
+URL_TEXT = re.compile(r"[!-~]+")
+HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
+IPV6_HOST = re.compile(r"[0-9a-f:.]{2,45}")
+URL_PATH = re.compile(r"[A-Za-z0-9._~/-]*")
+IDENTIFIER = re.compile(r"[A-Za-z0-9._-]{1,120}")
+PLAIN_SUFFIXES = {
+    "PORT": PORT,
+    "HOST": HOST,
+    "HOSTNAME": HOST,
+    "NAME": IDENTIFIER,
+    "DB": IDENTIFIER,
+    "DATABASE": IDENTIFIER,
+    "ENV": IDENTIFIER,
+}
+
+
+def find_closing_line(lines, start, quote):
+    for index in range(start, len(lines)):
+        if CLOSERS[quote].match(lines[index]):
+            return index
+        if quote in lines[index] or CONTROL_CHARACTER.search(lines[index]):
+            return None
+    return None
+
+
+def hide_a_value_its_comment_may_have_cut(value, comment):
+    return None if USER_SEPARATOR in comment else value
+
+
+def parse_env(text):
+    """Return (values, unread_from): a None value is never printed, unread_from is the first line outside the grammar."""
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    values = {}
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if CONTROL_CHARACTER.search(line):
+            return values, index
+        if BLANK_OR_COMMENT.match(line):
+            index += 1
+            continue
+        match = ASSIGNMENT.match(line)
+        if not match:
+            return values, index
+        key, after_equals = match.groups()
+        raw = after_equals.lstrip()
+        if not raw or raw[0] not in QUOTES:
+            comment = INLINE_COMMENT.search(after_equals)
+            value = after_equals[:comment.start()].lstrip() if comment else raw
+            if QUOTE_OR_ESCAPE.search(value):
+                return values, index
+            values[key] = hide_a_value_its_comment_may_have_cut(value, comment.group(1) if comment else "")
+            index += 1
+            continue
+        quote, rest = raw[0], raw[1:]
+        closed = CLOSERS[quote].match(rest)
+        if closed:
+            values[key] = hide_a_value_its_comment_may_have_cut(closed.group(1), closed.group(2) or "")
+            index += 1
+            continue
+        closing = None if quote in rest else find_closing_line(lines, index + 1, quote)
+        if closing is None:
+            return values, index
+        values[key] = None
+        index = closing + 1
+    return values, None
+
+
+def collect_unread_keys(text, unread_from):
+    if unread_from is None:
+        return frozenset()
+    unread_text = "\n".join(text.split("\n")[unread_from:])
+    fragments = UNREAD_LINE_BREAK.split(unread_text)
+    return frozenset(match.group(1) for match in map(ANY_KEY.match, fragments) if match)
+
+
+def strip_url_credentials(value):
+    if not URL_TEXT.fullmatch(value):
+        return None
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    if HOST.fullmatch(host):
+        authority = host
+    elif ":" in host and IPV6_HOST.fullmatch(host):
+        authority = f"[{host}]"
+    else:
+        return None
+    if not parts.scheme or not URL_PATH.fullmatch(parts.path):
+        return None
+    if USER_SEPARATOR in parts.query + parts.fragment:
+        return None
+    if port:
+        authority = f"{authority}:{port}"
+    return f"{parts.scheme}://{authority}{parts.path}"
+
+
+def mask_value(key, value):
+    name = key.upper()
+    if value is None or any(word in name for word in SECRET_WORDS):
+        return HIDDEN
+    if value == "" or value.lower() in FLAG_VALUES:
+        return value
+    suffix = name.split("_")[-1]
+    if suffix in URL_SUFFIXES:
+        return strip_url_credentials(value) or HIDDEN
+    pattern = PLAIN_SUFFIXES.get(suffix)
+    if pattern and pattern.fullmatch(value):
+        return value
+    return HIDDEN
+
+
+def show_key(key, values, unread_keys):
+    if key in unread_keys:
+        return HIDDEN
+    if key in values:
+        return mask_value(key, values[key])
+    return UNSET
+
+
+def main(arguments):
+    if not arguments or arguments[0] in HELP_FLAGS:
+        print(USAGE, file=sys.stderr)
+        return USAGE_EXIT
+    path, requested = arguments[0], arguments[1:]
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace", newline="") as handle:
+            text = handle.read()
+    except OSError as read_error:
+        print(f"env-keys: cannot read {path}: {read_error.strerror}", file=sys.stderr)
+        return UNREADABLE_EXIT
+    values, unread_from = parse_env(text)
+    unread_keys = collect_unread_keys(text, unread_from)
+    for key in requested or values:
+        print(f"{key}={show_key(key, values, unread_keys)}")
+    if unread_from is not None:
+        print(f"env-keys: {path}: line {unread_from + 1} is not a form this command reads, "
+              "so every key from that line on is hidden", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
