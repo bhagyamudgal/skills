@@ -410,6 +410,7 @@ GitHub enforces an invisible secondary limit on request volume and cost, separat
 ## Shell habits
 
 - Never `cd` into a path that contains brackets, such as a Next.js `app/[locale]` folder. Pass the full path to the command instead. A permission rule denies every read that follows such a `cd`.
+- Read a non-secret env value with `env-keys <file> KEY`. It prints ports, hosts, database names, flags and URLs without credentials, and hides every other key. The credential guard denies `cat`, `grep` and interpreters on env files.
 - Leave scratch files in the session scratch folder, or in a temp folder you created, instead of deleting them. Removal guards block `rm` on a path held in a variable or outside the working directory.
 
 ## Git worktree naming convention
