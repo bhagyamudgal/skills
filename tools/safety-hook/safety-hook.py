@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import collections
 import itertools
 import json
 import os
@@ -15,6 +16,7 @@ MAX_WRAPPERS = 32
 MAX_DIRECTORY_CANDIDATES = 8
 MAX_BOUND_WORDS = 64
 MAX_BINDING_DEPTH = 4
+MAX_TRACKED_VALUE_LENGTH = 512
 MAX_SEGMENT_ANALYSES = 40_000
 MAX_PARSED_CHARACTERS = 4 * MAX_COMMAND_LENGTH
 EXTRA_PROTECTED_VARIABLE = "SAFETY_HOOK_PROTECTED_DIRS"
@@ -37,6 +39,14 @@ SHELL_RC_FILES = {
 }
 FISH_CONFIG_DIR = ".config/fish"
 RESERVED_WORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}"}
+COMPOUND_WORDS = RESERVED_WORDS | {"for", "case", "select", "function"}
+UNTRACKED_VARIABLES = {
+    "HOME", "PWD", "OLDPWD", "IFS", "_", "GROUPS", "FUNCNAME", "DIRSTACK", "RANDOM", "SECONDS", "LINENO",
+    "UID", "EUID", "PPID", "REPLY", "MAPFILE", "OPTARG", "OPTIND", "COPROC", "BASH_REMATCH",
+}
+UNTRACEABLE_PROGRAMS = {".", "source", "eval", "alias", "coproc", "vared", "zparseopts", "repeat", "strftime"}
+REASSIGNING_PROGRAMS = {"unset", "read", "mapfile", "readarray", "let", "getopts", "local", "declare", "typeset", "readonly", "sysread"}
+PROGRAM_PREFIXES = RESERVED_WORDS | {"builtin", "command", "time", "noglob", "nocorrect", "-p", "--", "-"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 DB_CLIENTS = {
@@ -73,6 +83,24 @@ APT_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?(=[A-Za-z0-9.+:~-]
 SUDO_FLAG = re.compile(r"^-[nS]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 CHMOD_MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*)$")
+ASSIGNED_VALUE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+WHOLE_REFERENCE = re.compile(r"^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$")
+PLAIN_REFERENCE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_\[:]))")
+LITERAL_VALUE = re.compile(r"^[^\s$`*?\[\]{}\\;|&<>()]+$")
+FRESH_DIRECTORY = re.compile(r"^\$\(\s*mktemp(?:\s+(?:\"[^\"\s`(]*\"|'[^'\s]*'|[^\s\"'\\;|&()`<>]+))*\s*\)$")
+SCRIPT_CHARACTERS = re.compile(r"[\s;|&<>()]")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ASSIGNED_NAME = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[|\+?=|::=)")
+PLAINLY_ASSIGNED_NAME = re.compile(r"(?:^|(?<=[\s;&|(]))([A-Za-z_][A-Za-z0-9_]*)=")
+ARITHMETIC_UPDATE = re.compile(r"\+\+|--|<<=|>>=|(?<![=!<>])=(?!=)")
+ARITHMETIC_NAME = re.compile(r"(?<![A-Za-z0-9_$])[A-Za-z_][A-Za-z0-9_]*")
+BRACED_PROGRAM = re.compile(r"(?:[A-Za-z0-9_{},-]|(?<=[{,])\.(?=[,}]))+")
+RUNTIME_OPTION = re.compile(r"-[A-Za-z]*[$`{]|`|\$\(|[${][^\s\\%\"]*$")
+SPLIT_REFERENCE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*[\"'\\]+[A-Za-z0-9_]")
+DESCRIPTOR_NAME = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}[<>]")
+ATTACHED_NAME = {"read": re.compile(r"^-[ers]*a(.+)"), "printf": re.compile(r"^-v(.+)")}
+MKTEMP_WITHOUT_DIRECTORY = re.compile(r"^(?:-[a-z]*u|--(?:dry|help|version))")
+HEREDOC_ESCAPE = re.compile(r"\\([$`\\]|\n)")
 VARIABLE_REFERENCE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 PARAMETER_FALLBACK = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]([^}]*)\}")
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
@@ -190,6 +218,8 @@ class Segment:
         self.reset_from = reset_from
         self.terminator = None
         self.write_targets = []
+        self.is_redirected = False
+        self.has_literal_dollar = False
         self.input_texts = []
         self.nested_texts = []
 
@@ -200,11 +230,12 @@ class Segment:
 class Call:
     def __init__(
         self, cwd, protected_dirs, working_dir, nesting, segment, from_stdin=False, placeholders=None,
-        is_cdpath_set=False, budget=None, command_text="",
+        is_cdpath_set=False, budget=None, command_text="", fresh_names=frozenset(),
     ):
         self.cwd = cwd
         self.command_text = command_text
         self.budget = budget
+        self.fresh_names = fresh_names
         self.is_cdpath_set = is_cdpath_set
         self.protected_dirs = protected_dirs
         self.working_dir = working_dir
@@ -262,6 +293,9 @@ def extract_substitutions(text):
     found = []
     index = 0
     while index < len(text):
+        if text[index] == "\\":
+            index += 2
+            continue
         if text.startswith("$(", index) and not text.startswith("$((", index):
             end = find_closing(text, index + 2, "(", ")")
             found.append(text[index + 2:end])
@@ -301,6 +335,10 @@ class CommandParser:
             self.word = []
         self.word.append(chars)
 
+    def append_literal(self, chars):
+        self.segment.has_literal_dollar |= "$" in chars
+        self.append(chars)
+
     def current_word(self):
         return None if self.word is None else "".join(self.word)
 
@@ -310,6 +348,7 @@ class CommandParser:
         word, is_quoted = self.current_word(), self.is_word_quoted
         self.word, self.is_word_quoted = None, False
         kind, self.redirect = self.redirect, None
+        self.segment.is_redirected = self.segment.is_redirected or kind is not None
         if kind is None:
             self.segment.words.append(word)
         elif kind == "write" or (kind == "duplicate" and not (word.isdigit() or word == "-")):
@@ -363,7 +402,7 @@ class CommandParser:
             end = text.find("'", self.index + 1)
             if end == -1:
                 raise ParseError("unclosed single quote")
-            self.append(text[self.index + 1:end])
+            self.append_literal(text[self.index + 1:end])
             self.is_word_quoted = True
             self.index = end + 1
         elif char == '"':
@@ -393,7 +432,7 @@ class CommandParser:
         if following == "\n":
             self.index += 2
             return
-        self.append(following or "\\")
+        self.append_literal(following or "\\")
         self.is_word_quoted = True
         self.index += 2
 
@@ -409,6 +448,7 @@ class CommandParser:
                 self.index = index + 1
                 return
             if char == "\\" and text[index + 1:index + 2] in ('"', "\\", "$", "`", "\n"):
+                self.segment.has_literal_dollar |= text[index + 1] == "$"
                 buffer.append("" if text[index + 1] == "\n" else text[index + 1])
                 index += 2
             elif text.startswith("$(", index) and not text.startswith("$((", index):
@@ -462,7 +502,7 @@ class CommandParser:
                 end += 2 if text[end] == "\\" else 1
             if end >= len(text):
                 raise ParseError("unclosed $' quote")
-            self.append(decode_escapes(text[index + 2:end]))
+            self.append_literal(decode_escapes(text[index + 2:end]))
             self.is_word_quoted = True
             self.index = end + 1
         else:
@@ -505,10 +545,14 @@ class CommandParser:
                     break
                 body.append(line)
             joined = "\n".join(body)
-            segment.input_texts.append(joined)
+            segment.input_texts.append(joined if is_quoted else HEREDOC_ESCAPE.sub(unescape_heredoc, joined))
             if not is_quoted:
                 segment.nested_texts.extend(extract_substitutions(joined))
         self.heredocs = []
+
+
+def unescape_heredoc(match):
+    return "" if match.group(1) == "\n" else match.group(1)
 
 
 def is_within(path, root):
@@ -772,6 +816,9 @@ def judge_deletion(raw, is_recursive, call):
         check_runtime_file_deletion(raw, call)
         return
     if path is None:
+        whole = WHOLE_REFERENCE.match(raw)
+        if whole and (whole.group(1) or whole.group(2)) in call.fresh_names:
+            return
         raise Blocked(f"cannot resolve the rm target {raw}")
     glob_index = first_glob_index(path)
     if glob_index >= 0:
@@ -1688,6 +1735,160 @@ def changed_directory(command, cwd, is_cdpath_set):
     return None if target == "-" or is_cdpath_search else resolve_path(target, cwd)
 
 
+def is_runtime_program(program):
+    if "{" in program and "," in program and BRACED_PROGRAM.fullmatch(program):
+        return True
+    return is_runtime_value(program) and ("/" not in program or bool(re.search(r"[\s`]", program)))
+
+
+def names_set_by(program, arguments):
+    attached = ATTACHED_NAME.get(program)
+    names = [match.group(1) for match in map(attached.match, arguments) if match] if attached else []
+    return names + [name for argument in arguments for name in NAME.findall(argument.partition("=")[0])]
+
+
+def names_set_by_handler(arguments):
+    handler, *signals = (arguments[1:] if arguments[:1] == ["--"] else arguments) or [""]
+    is_delayed = all(re.sub("^SIG", "", signal.upper()) in ("EXIT", "0") for signal in signals if signal)
+    return settled_names(CommandParser(handler).parse(), handler) if is_delayed else None
+
+
+def names_set_by_arithmetic(command_text):
+    expressions = [
+        part.rpartition(closer)[0] or part
+        for opener, closer in (("((", "))"), ("[", "]"))
+        for part in command_text.split(opener)[1:]
+    ]
+    return {name for text in expressions if ARITHMETIC_UPDATE.search(text) for name in ARITHMETIC_NAME.findall(text)}
+
+
+def can_set_through_option(program, arguments):
+    if program == "printf":
+        return bool(RUNTIME_OPTION.match(arguments[0]))
+    options = itertools.takewhile(
+        lambda argument: argument != "--" and (argument.startswith("-") or RUNTIME_OPTION.match(argument)), arguments
+    )
+    literal_options = itertools.takewhile(lambda argument: argument != "--", arguments)
+    return any(map(RUNTIME_OPTION.match, options)) or any(re.match(r"-[A-Za-z]*v", option) for option in literal_options)
+
+
+def can_set_unknown_name(program, arguments):
+    if program in UNTRACEABLE_PROGRAMS or is_runtime_program(program):
+        return True
+    if program == "print" or (program == "printf" and not arguments[0].startswith("-v")):
+        return can_set_through_option(program, arguments)
+    if any("{" in argument.partition("=")[0] for argument in arguments):
+        return True
+    if program in EXPORT_COMMANDS and any(re.match(r"-[A-Za-z]*n", argument) for argument in arguments):
+        return program != "export"
+    if program in ("mapfile", "readarray") and any(re.match(r"-[A-Za-z]*C", argument) for argument in arguments):
+        return True
+    if program == "wait":
+        return any(re.match(r"-[a-z]*p", argument) for argument in arguments)
+    return any(is_runtime_value(argument.partition("=")[0]) for argument in arguments)
+
+
+def settled_names(segments, command_text):
+    if SPLIT_REFERENCE.search(command_text):
+        return None
+    changed = set(DESCRIPTOR_NAME.findall(command_text))
+    changed |= names_set_by_arithmetic(command_text)
+    assigned = collections.Counter()
+    for segment in segments:
+        assigned.update(NAME.match(word).group() for word in segment.words if ASSIGNMENT.match(word))
+        changed.update(name for keyword, name in zip(segment.words, segment.words[1:]) if keyword in ("for", "select"))
+        body = segment.words[2:] if segment.words[:1] == ["function"] else segment.words
+        program, *arguments = itertools.dropwhile(
+            lambda word: word in PROGRAM_PREFIXES or ASSIGNMENT.match(word), body + [""]
+        )
+        is_printf_assignment = program == "printf" and any(argument.startswith("-v") for argument in arguments[:1])
+        is_setter = program in REASSIGNING_PROGRAMS or is_printf_assignment
+        is_checked = is_setter or program in UNTRACEABLE_PROGRAMS | EXPORT_COMMANDS | {"wait", "print", "printf"}
+        if (is_checked or is_runtime_program(program)) and can_set_unknown_name(program, arguments):
+            return None
+        if program == "trap":
+            handler_names = names_set_by_handler(arguments)
+            if handler_names is None:
+                return None
+            changed.update(handler_names)
+        if is_setter:
+            changed.update(names_set_by(program, arguments))
+        if (not program or program in EXPORT_COMMANDS) and any(word.startswith("IFS") for word in body):
+            return None
+    if "IFS" in changed:
+        return None
+    written = collections.Counter(ASSIGNED_NAME.findall(command_text))
+    plain = set(PLAINLY_ASSIGNED_NAME.findall(command_text))
+    return {
+        name: assigned[name] == written[name] == 1 and name in plain and name not in changed
+        for name in set(assigned) | set(written) | changed
+    }
+
+
+def creates_temp_directory(raw):
+    options = re.sub(r"[\"'\\]", "", raw.strip("$()")).split()[1:]
+    is_directory = "-d" in options or "--directory" in options
+    return bool(FRESH_DIRECTORY.match(raw)) and is_directory and not any(map(MKTEMP_WITHOUT_DIRECTORY.match, options))
+
+
+class BindingState:
+    def __init__(self, settled):
+        self.settled_names = settled or {}
+        self.is_temp_dir_inherited = "TMPDIR" not in self.settled_names and not re.search(r"\s", os.environ.get("TMPDIR", ""))
+        self.values = {}
+        self.fresh_names = frozenset()
+        self.chained = set()
+        self.is_skippable = False
+        self.is_compound = False
+        self.previous = None
+
+    def expand(self, word):
+        if len(word) > MAX_PATH_LENGTH or SCRIPT_CHARACTERS.search(word):
+            return word
+        expanded = PLAIN_REFERENCE.sub(
+            lambda match: self.values.get(match.group(1) or match.group(2), match.group()), word
+        )
+        return expanded if len(expanded) <= MAX_PATH_LENGTH else word
+
+    def advance(self, segment, is_subshell):
+        words = segment.words
+        self.is_compound = self.is_compound or bool(words and words[0] in COMPOUND_WORDS)
+        self.is_skippable = self.is_skippable or self.previous in ("||", ")")
+        assignments = [ASSIGNED_VALUE.match(word) for word in (words[1:] if words[:1] == ["export"] else words)]
+        can_bind = not (
+            segment.has_literal_dollar or self.is_compound or self.is_skippable or is_subshell or segment.depth or segment.is_redirected
+        )
+        if can_bind and assignments and all(assignments):
+            is_expanded_first = words[0] == "export" and len(assignments) > 1
+            for name, raw in [assignment.groups() for assignment in assignments]:
+                if not (is_expanded_first and is_runtime_value(raw)):
+                    self.bind(name, raw)
+        if segment.terminator != "&&":
+            self.forget(self.chained)
+            self.chained = set()
+        if segment.terminator not in AND_OR_JOINERS and segment.terminator != ")":
+            self.is_skippable = False
+        self.previous = segment.terminator
+
+    def bind(self, name, raw):
+        if name in UNTRACKED_VARIABLES or not self.settled_names.get(name):
+            return
+        value = self.expand(raw)
+        is_space_free = all(used == "TMPDIR" or used in self.values for used in VARIABLE_REFERENCE.findall(raw))
+        is_temp_dir_known = self.is_temp_dir_inherited or "TMPDIR" in self.values
+        if creates_temp_directory(raw) and is_space_free and is_temp_dir_known:
+            self.fresh_names |= {name}
+        elif LITERAL_VALUE.match(value) and len(value) <= MAX_TRACKED_VALUE_LENGTH:
+            self.values[name] = value
+        if self.previous == "&&":
+            self.chained.add(name)
+
+    def forget(self, names):
+        self.fresh_names -= names
+        for name in names:
+            self.values.pop(name, None)
+
+
 class DirectoryState:
     def __init__(self, directories):
         self.directories = directories
@@ -1802,6 +2003,7 @@ def analyze_text(text, call):
         terminator = segments[index].terminator
         is_background[index] = terminator == "&" or (terminator in AND_OR_JOINERS and is_background[index + 1])
     states = [DirectoryState((call.cwd,))]
+    bindings = BindingState(None if call.nesting else settled_names(segments, call.command_text))
     pipelines = {}
     for index, segment in enumerate(segments):
         del states[segment.depth + 1:]
@@ -1814,19 +2016,23 @@ def analyze_text(text, call):
         if len(state.directories) > MAX_DIRECTORY_CANDIDATES:
             raise Blocked("too many directory changes that may fail to check")
         commands = []
+        words, write_targets = segment.words, segment.write_targets
+        if not segment.has_literal_dollar:
+            words, write_targets = [list(map(bindings.expand, group)) for group in (words, write_targets)]
         for position, directory in enumerate(state.directories):
             spend_budget(call, 0, 1)
-            local = call.derive(cwd=directory, segment=segment, from_stdin=False, placeholders=None)
+            local = call.derive(cwd=directory, segment=segment, from_stdin=False, placeholders=None, fresh_names=bindings.fresh_names)
             for nested_text in segment.nested_texts:
                 analyze_text(nested_text, local.derive(nesting=call.nesting + 1, segment=None))
-            for target in segment.write_targets:
+            for target in write_targets:
                 check_write_target(target, local)
-            command = analyze_words(segment.words, local)
+            command = analyze_words(words, local)
             commands.append(command)
             pipelines.setdefault((segment.stream, position), []).append((segment, command, local))
         is_subshell = pipeline_sizes[segment.pipeline] > 1 or is_background[index]
         command = [] if is_subshell else commands[0]
         state.advance(command, segment.terminator, call.is_cdpath_set, not segment.write_targets)
+        bindings.advance(segment, is_subshell)
     for members in pipelines.values():
         check_pipeline(members)
 
