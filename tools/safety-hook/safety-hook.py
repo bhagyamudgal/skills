@@ -45,7 +45,7 @@ UNTRACKED_VARIABLES = {
     "UID", "EUID", "PPID", "REPLY", "MAPFILE", "OPTARG", "OPTIND", "COPROC", "BASH_REMATCH",
 }
 UNTRACEABLE_PROGRAMS = {".", "source", "eval", "alias", "coproc", "vared", "zparseopts", "repeat", "strftime"}
-REASSIGNING_PROGRAMS = {"unset", "read", "mapfile", "readarray", "let", "getopts", "local", "declare", "typeset", "readonly"}
+REASSIGNING_PROGRAMS = {"unset", "read", "mapfile", "readarray", "let", "getopts", "local", "declare", "typeset", "readonly", "sysread"}
 PROGRAM_PREFIXES = RESERVED_WORDS | {"builtin", "command", "time", "noglob", "nocorrect", "-p", "--", "-"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
@@ -1741,15 +1741,23 @@ def names_set_by(program, arguments):
     return names + [name for argument in arguments for name in NAME.findall(argument.partition("=")[0])]
 
 
+def can_handler_set_name(arguments):
+    handler, *signals = (arguments[1:] if arguments[:1] == ["--"] else arguments) or [""]
+    is_delayed = all(re.sub("^SIG", "", signal.upper()) in ("EXIT", "0") for signal in signals if signal)
+    handler_names = settled_names(CommandParser(handler).parse(), handler)
+    return not is_delayed or handler_names is None or not all(handler_names.values())
+
+
 def can_set_unknown_name(program, arguments):
     if program in UNTRACEABLE_PROGRAMS or is_runtime_program(program):
         return True
     if program == "trap":
-        words = re.split(r"[\s;&|(){}]+", " ".join(arguments))
-        return any(word in REASSIGNING_PROGRAMS | UNTRACEABLE_PROGRAMS for word in words)
+        return can_handler_set_name(arguments)
+    if program == "print":
+        return any(re.match(r"-[A-Za-z]*v", argument) for argument in arguments)
     if program in EXPORT_COMMANDS and any(re.match(r"-[A-Za-z]*n", argument) for argument in arguments):
         return program != "export"
-    if program in ("mapfile", "readarray") and any(argument.startswith("-C") for argument in arguments):
+    if program in ("mapfile", "readarray") and any(re.match(r"-[A-Za-z]*C", argument) for argument in arguments):
         return True
     if program == "wait":
         return any(re.match(r"-[a-z]*p", argument) for argument in arguments)
@@ -1768,9 +1776,9 @@ def settled_names(segments, command_text):
         program, *arguments = itertools.dropwhile(
             lambda word: word in PROGRAM_PREFIXES or ASSIGNMENT.match(word), body + [""]
         )
-        is_printf_assignment = program in ("printf", "print") and any(argument.startswith("-v") for argument in arguments[:1])
+        is_printf_assignment = program == "printf" and any(argument.startswith("-v") for argument in arguments[:1])
         is_setter = program in REASSIGNING_PROGRAMS or is_printf_assignment
-        is_checked = is_setter or program in UNTRACEABLE_PROGRAMS | EXPORT_COMMANDS | {"trap", "wait"}
+        is_checked = is_setter or program in UNTRACEABLE_PROGRAMS | EXPORT_COMMANDS | {"trap", "wait", "print"}
         if (is_checked or is_runtime_program(program)) and can_set_unknown_name(program, arguments):
             return None
         if is_setter:
