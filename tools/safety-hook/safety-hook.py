@@ -92,6 +92,8 @@ LITERAL_VALUE = re.compile(r"^[^\s$`*?\[\]{}\\;|&<>()]+$")
 FRESH_DIRECTORY = re.compile(r"^\$\(\s*mktemp(?:\s+(?:\"[^\"\s`(]*\"|'[^'\s]*'|[^\s\"'\\;|&()`<>]+))*\s*\)$")
 SCRIPT_CHARACTERS = re.compile(r"[\s;|&<>()]")
 REPLACEMENT = re.compile(r"^(//?)((?:\\.|[^/\\])+)(?:/(.*))?$", re.DOTALL)
+NAME_CHARACTER = re.compile(r"[A-Za-z0-9_]")
+WORD_BOUNDARIES = " \t\n\r;&|()<>\"'`"
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNED_NAME = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[|\+?=)")
 HEREDOC_ESCAPE = re.compile(r"\\([$`\\]|\n)")
@@ -1785,13 +1787,35 @@ def changed_directory(command, cwd, is_cdpath_set):
     return None if target == "-" or is_cdpath_search else resolve_path(target, cwd)
 
 
-def is_written_verbatim(assignment, command_text):
+def count_whole(text, command_text):
+    count, start = 0, command_text.find(text)
+    while start >= 0:
+        end = start + len(text)
+        is_name_start = start == 0 or not NAME_CHARACTER.match(command_text[start - 1])
+        if is_name_start and (end == len(command_text) or command_text[end] in WORD_BOUNDARIES):
+            count += 1
+        start = command_text.find(text, end)
+    return count
+
+
+def is_written_verbatim(assignment, count, command_text):
     name, _, value = assignment.partition("=")
-    return any(f"{name}={quote}{value}{quote}" in command_text for quote in ("", '"', "'"))
+    return sum(count_whole(f"{name}={quote}{value}{quote}", command_text) for quote in ("", '"', "'")) >= count
+
+
+def names_in_argument(argument):
+    names = NAME.findall(argument)
+    if argument.startswith("-"):
+        names += [argument[index:] for index in range(2, len(argument)) if NAME.fullmatch(argument, index)]
+    return names
 
 
 def names_changed_by_commands(segments, command_text):
     changed = set()
+    written = collections.Counter(word for segment in segments for word in segment.words if ASSIGNMENT.match(word))
+    for word, count in written.items():
+        if "+=" in word or not is_written_verbatim(word, count, command_text):
+            changed.add(NAME.match(word).group())
     for segment in segments:
         body = segment.words[2:] if segment.words[:1] == ["function"] else segment.words
         words = list(itertools.dropwhile(PROGRAM_PREFIXES.__contains__, body))
@@ -1800,12 +1824,8 @@ def names_changed_by_commands(segments, command_text):
         is_declaration = program is None or program in DECLARING_PROGRAMS
         if program in SOURCING_PROGRAMS or (is_declaration and any(word.startswith("IFS") for word in words)):
             return None
-        changed.update(
-            NAME.match(word).group() for word in words
-            if ASSIGNMENT.match(word) and ("+=" in word or not is_written_verbatim(word, command_text))
-        )
         if program in REASSIGNING_PROGRAMS or (program == "printf" and "".join(arguments[:1]).startswith("-v")):
-            changed.update(name for argument in arguments for name in NAME.findall(re.sub("^-v", "", argument)))
+            changed.update(name for argument in arguments for name in names_in_argument(argument))
     return frozenset(changed)
 
 
@@ -1991,7 +2011,8 @@ def analyze_text(text, call):
     states = [DirectoryState((call.cwd,))]
     if not call.nesting:
         call = call.derive(changed_names=names_changed_by_commands(segments, call.command_text))
-    bindings = BindingState(settled_names(segments, call), "TMPDIR=" not in call.command_text)
+    is_temp_dir_changed = "TMPDIR=" in call.command_text or "TMPDIR" in (call.changed_names or ())
+    bindings = BindingState(settled_names(segments, call), not is_temp_dir_changed)
     pipelines = {}
     for index, segment in enumerate(segments):
         del states[segment.depth + 1:]
