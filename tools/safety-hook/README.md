@@ -18,9 +18,9 @@ It does not trust an assignment:
 
 - inside `if`, a loop, a function, `( … )`, a pipeline or a background job, after `||`, or on a line with a redirect
 - inside `bash -c`, `trap` or a heredoc fed to a shell, because in `bash -c "S=/tmp/x; rm -rf $S/home"` the outer shell empties `$S` first
-- of a name that `read`, `unset`, `for`, `local`, `printf -v` or a similar command also uses
+- of a name that `read`, `unset`, `for`, `local`, `printf -v` or a similar command also uses, or that arithmetic such as `(( S++ ))` updates
 
-It trusts no variable at all when the command uses `source`, `eval`, `alias` or `coproc`, changes `IFS`, sets a `trap` for any signal other than `EXIT`, or sets a variable whose name is only known at runtime, such as `unset $n` or `$cmd S`. It also leaves a command alone when that command holds a literal dollar sign, as in `cd '$S'`.
+It trusts no variable at all when the command uses `source`, `eval`, `alias` or `coproc`, changes `IFS`, sets a `trap` for any signal other than `EXIT`, or sets a variable whose name is only known at runtime, such as `unset $n`, `$cmd S` or `{unset,echo} S`. It also leaves a command alone when that command holds a literal dollar sign, as in `cd '$S'`.
 
 `d=$(mktemp -d); rm -rf $d` passes for exactly `$d`, while `rm -rf $d/x` and `rm -rf "$d"/*` block, because `mktemp` can fail and leave `$d` empty.
 

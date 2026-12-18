@@ -92,6 +92,10 @@ SCRIPT_CHARACTERS = re.compile(r"[\s;|&<>()]")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNED_NAME = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[|\+?=|::=)")
 PLAINLY_ASSIGNED_NAME = re.compile(r"(?:^|(?<=[\s;&|(]))([A-Za-z_][A-Za-z0-9_]*)=")
+ARITHMETIC_UPDATE = re.compile(r"\+\+|--|<<=|>>=|(?<![=!<>])=(?!=)")
+ARITHMETIC_NAME = re.compile(r"(?<![A-Za-z0-9_$])[A-Za-z_][A-Za-z0-9_]*")
+BRACED_PROGRAM = re.compile(r"(?:[a-z{},]|(?<=[{,])\.(?=[,}]))+")
+RUNTIME_OPTION = re.compile(r"-[A-Za-z]*[$`{]|`|\$\(|[${][^\s\\%\"]*$")
 SPLIT_REFERENCE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*[\"'\\]+[A-Za-z0-9_]")
 DESCRIPTOR_NAME = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}[<>]")
 ATTACHED_NAME = {"read": re.compile(r"^-[ers]*a(.+)"), "printf": re.compile(r"^-v(.+)")}
@@ -1732,6 +1736,8 @@ def changed_directory(command, cwd, is_cdpath_set):
 
 
 def is_runtime_program(program):
+    if "{" in program and "," in program and BRACED_PROGRAM.fullmatch(program):
+        return True
     return is_runtime_value(program) and ("/" not in program or bool(re.search(r"[\s`]", program)))
 
 
@@ -1741,20 +1747,34 @@ def names_set_by(program, arguments):
     return names + [name for argument in arguments for name in NAME.findall(argument.partition("=")[0])]
 
 
-def can_handler_set_name(arguments):
+def names_set_by_handler(arguments):
     handler, *signals = (arguments[1:] if arguments[:1] == ["--"] else arguments) or [""]
     is_delayed = all(re.sub("^SIG", "", signal.upper()) in ("EXIT", "0") for signal in signals if signal)
-    handler_names = settled_names(CommandParser(handler).parse(), handler)
-    return not is_delayed or handler_names is None or not all(handler_names.values())
+    return settled_names(CommandParser(handler).parse(), handler) if is_delayed else None
+
+
+def names_set_by_arithmetic(command_text):
+    expressions = [part.rpartition("))")[0] for part in command_text.split("((")[1:]]
+    expressions += [part.partition("]")[0] for part in command_text.split("[")[1:]]
+    return {name for text in expressions if ARITHMETIC_UPDATE.search(text) for name in ARITHMETIC_NAME.findall(text)}
+
+
+def can_set_through_option(program, arguments):
+    if program == "printf":
+        return bool(RUNTIME_OPTION.match(arguments[0]))
+    options = itertools.takewhile(
+        lambda argument: argument != "--" and (argument.startswith("-") or RUNTIME_OPTION.match(argument)), arguments
+    )
+    return any(RUNTIME_OPTION.match(option) or re.match(r"-[A-Za-z]*v", option) for option in options)
 
 
 def can_set_unknown_name(program, arguments):
     if program in UNTRACEABLE_PROGRAMS or is_runtime_program(program):
         return True
-    if program == "trap":
-        return can_handler_set_name(arguments)
-    if program == "print":
-        return any(re.match(r"-[A-Za-z]*v", argument) for argument in arguments)
+    if program == "print" or (program == "printf" and not arguments[0].startswith("-v")):
+        return can_set_through_option(program, arguments)
+    if any("{" in argument.partition("=")[0] for argument in arguments):
+        return True
     if program in EXPORT_COMMANDS and any(re.match(r"-[A-Za-z]*n", argument) for argument in arguments):
         return program != "export"
     if program in ("mapfile", "readarray") and any(re.match(r"-[A-Za-z]*C", argument) for argument in arguments):
@@ -1768,6 +1788,7 @@ def settled_names(segments, command_text):
     if SPLIT_REFERENCE.search(command_text):
         return None
     changed = set(DESCRIPTOR_NAME.findall(command_text))
+    changed |= names_set_by_arithmetic(command_text)
     assigned = collections.Counter()
     for segment in segments:
         assigned.update(NAME.match(word).group() for word in segment.words if ASSIGNMENT.match(word))
@@ -1778,9 +1799,14 @@ def settled_names(segments, command_text):
         )
         is_printf_assignment = program == "printf" and any(argument.startswith("-v") for argument in arguments[:1])
         is_setter = program in REASSIGNING_PROGRAMS or is_printf_assignment
-        is_checked = is_setter or program in UNTRACEABLE_PROGRAMS | EXPORT_COMMANDS | {"trap", "wait", "print"}
+        is_checked = is_setter or program in UNTRACEABLE_PROGRAMS | EXPORT_COMMANDS | {"wait", "print", "printf"}
         if (is_checked or is_runtime_program(program)) and can_set_unknown_name(program, arguments):
             return None
+        if program == "trap":
+            handler_names = names_set_by_handler(arguments)
+            if handler_names is None:
+                return None
+            changed.update(handler_names)
         if is_setter:
             changed.update(names_set_by(program, arguments))
         if (not program or program in EXPORT_COMMANDS) and any(word.startswith("IFS") for word in body):
