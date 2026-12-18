@@ -6,17 +6,23 @@ I run these steps myself, without a subagent.
 
 I take the `coderabbit` on `PATH` or at `~/.local/bin/coderabbit`, never a copy inside the repository, and confirm `coderabbit auth status --agent` reports `authenticated: true`. With no such CLI the member is `unavailable(CLI not found)`, and signed out it is `unavailable(not signed in)`. Any other failure of that check carries its own error as the reason. Installing and signing in are the user's steps.
 
-I check the diff and the untracked files for secrets, since the run uploads them, and I report a secret by file and line only, never its value. When I find one, the member is `unavailable(secret in scope)` and does not run.
+I choose the flags first, so that nothing outside the scope leaves the machine:
 
-When this member's scope is named files or a fix delta, I check what the run would upload. `git status --porcelain` lists files, not hunks, so I read the diff of every changed or untracked file it lists. When every change lies inside the scoped delta, I run the command below unchanged and keep only its findings on those paths. When the out-of-scope changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload holds a change outside the scoped delta, the member is `unavailable(scope cannot be restricted)` and does not run, so nothing outside the scope leaves the machine. It never passes `--base-commit`, which would widen the review past that scope.
+- **Untracked files.** One is in scope when this task created it or Step 1 named it. I pass `--include-untracked` only when every untracked file is in scope. When `--dir <dir>` can leave the others out, I add it. Otherwise I drop the flag, and the coverage line adds `unavailable(new files not reviewed: <names>)` to this member's state.
+- **Named files.** When every tracked change lies inside the scope, I keep only the findings on those paths. When the other changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload still holds a change outside the scope, the member is `unavailable(scope cannot be restricted)` and does not run.
+- **Base.** It never passes `--base-commit`, which would widen the review past the scope.
+
+Then I read everything the run would upload with those flags: the tracked changes in `git diff HEAD`, and, with `--include-untracked`, the content of each file `git ls-files --others --exclude-standard` lists, since `git diff` prints nothing for an untracked file. When one cannot be read, the member is `unavailable(check incomplete)`.
+
+When I find a secret, the member is `unavailable(secret in upload)` and does not run. I report a secret by file and line only, never its value.
 
 ## The run
 
-I start `coderabbit review --agent --uncommitted --include-untracked` as a background command with a 30-minute timeout and its output in a scratch file, in the same turn as the other dispatches. It reviews tracked uncommitted changes plus untracked files.
+I start `coderabbit review --agent --uncommitted`, plus the flags chosen above, as a background command with a 30-minute timeout and its output in a scratch file, in the same turn as the other dispatches.
 
 ## Reading the output
 
-When it exits, I read the `"type":"finding"` lines and the closing `"type":"complete"` line. Only exit 0 with `review_completed` counts as a review, and then zero findings is a valid result. Anything else, a missing `complete` line or an `error` line included, is `unavailable(<reason>)`. I still merge the findings it printed before it stopped.
+When it exits, I read the `"type":"finding"` lines and the closing `"type":"complete"` line. Only exit 0 with `review_completed` counts as a review, and then zero findings is a valid result. Anything else, a missing `complete` line or an `error` line included, is `unavailable(<reason>)`. I still merge the findings it printed before it stopped, each tagged `partial`.
 
 I rank `critical` as Critical, `major` as Serious, `minor` as Minor, and `trivial` or `info` as Minor. `none` means unranked, so I rank that finding from the code. When a finding also carries `securityFinding.severity`, the higher of the two wins.
 

@@ -22,7 +22,7 @@ I name the roster first, then launch every member in parallel.
 
 Members 1, 3, 4 and 5 are Agent tool `subagent_type` dispatches. Member 2 is a shell command I run myself. `/web-interface-guidelines`, `/rams` and `/backend-perf` are skills, not agent types, so members 4 and 5 are `general-purpose` agents prompted to invoke them.
 
-On a host without Claude Code agent types, such as Codex or OpenCode, I dispatch each member as the host's general agent (Codex `spawn_agent`, OpenCode `general`) with that member's lens in the prompt, and run member 2 the same way as on Claude Code.
+On a host without Claude Code agent types, such as Codex or OpenCode, I dispatch each member as the host's general agent (Codex `spawn_agent`, OpenCode `general`) with that member's lens in the prompt, run member 2 the same way as on Claude Code, and name the dispatch type I used in the roster.
 
 When member 2 is on the roster, I load `${CLAUDE_SKILL_DIR}/references/coderabbit.md` before dispatching and follow it. It holds the trust, secret and upload-scope checks, the command, and how to read the output.
 
@@ -38,14 +38,14 @@ I take the first bullet that matches.
 
 These bullets pick the members. Each member's definition, the shared prompt, and the product-intent instruction below apply at every size.
 
-A re-review after fixing findings covers the fix delta, never the whole diff again, and I size it by that delta. That sizing picks who I dispatch this round, never the convergence scope, which `converge-reviews` keeps from the opening round. A re-review leaves member 2 off, because it is the slowest member. The one exception is a member 2 that an earlier roster of this scope named and that has been `unavailable` every time. It stays on at any delta size, and it reviews the opening round's Step 1 scope until it completes once.
+A re-review after fixing findings covers the fix delta, never the whole diff again, and I size it by that delta. That sizing picks who I dispatch this round, never the convergence scope, which `converge-reviews` keeps from the opening round. A re-review leaves member 2 off, because it is the slowest member. When it was `unavailable` in the opening round, the coverage line repeats that.
 
 Always on the roster:
 
 1. Code Review Agent with `subagent_type: "lean-code-reviewer"`.
 2. CodeRabbit, run as a shell command.
 
-Members 1 and 3 carry only Bash and Read, which cuts their starting context. When the host does not list a `lean-*` type, I dispatch `pr-review-toolkit:code-reviewer` or `pr-review-toolkit:silent-failure-hunter` in its place and say so in the roster.
+Members 1 and 3 carry only Bash and Read, which cuts their starting context. When a Claude Code host does not list a `lean-*` type, I dispatch `pr-review-toolkit:code-reviewer` or `pr-review-toolkit:silent-failure-hunter` in its place and say so in the roster.
 
 I add to the roster when the condition holds:
 
@@ -63,7 +63,7 @@ I state the roster before dispatching, and I name every one of the five members 
 
 The merge is not done while any reviewer on the roster is outstanding. I account for all five members by name as reported, failed and re-dispatched, `unavailable(<reason>)`, reused from the prior convergence artifact, or left off with the reason Step 2 named, and I emit one roster coverage line that lists each of the five in its final state.
 
-1. I merge all findings, collapsing duplicates across reviewers. A `product-intent` tag on any source finding survives the collapse, and its evidence carries into the merged finding.
+1. I merge all findings, collapsing duplicates across reviewers. A `product-intent` tag on any source finding survives the collapse, and its evidence carries into the merged finding. A `partial` tag, which marks a finding from a run that stopped early, survives only when every source carries it, and never changes the severity.
 2. I assign each merged finding a stable ID from its file, enclosing symbol, normalized defect class, and defect-instance fingerprint. I derive the fingerprint from the smallest stable semantic code anchor, such as a callee, accessed field, branch label, or data-flow endpoints, plus the violated invariant. When two defects still share an anchor, I extend it with the nearest distinct semantic parent or operand. I normalize incidental formatting, literals, and reviewer wording, and I exclude raw line numbers. I merge only when all four parts match, and I preserve every source reviewer. The caller owns these IDs and their dispositions. I do not create a shared finding-ID authority.
 3. Rank: Critical > Serious > Moderate > Minor, then present one traceable list. A `product-intent` tag rides alongside the severity and never lowers it. The tag is binding: no agent fixes a tagged finding without the user's approval, and no agent drops or downgrades it when handing the list on.
 4. I invoke `converge-reviews` with the originating request, the pinned comparison base as baseline, the current diff hash, this round's reviewed paths, dispatched roster and lenses, the finding IDs a fix-delta round re-reviews, merged findings, dispositions, and prior convergence artifact. I apply its result contract, then hand the ranked list and convergence result back to the caller.
