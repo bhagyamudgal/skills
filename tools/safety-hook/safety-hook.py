@@ -94,7 +94,7 @@ ASSIGNED_NAME = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[|\+?
 PLAINLY_ASSIGNED_NAME = re.compile(r"(?:^|(?<=[\s;&|(]))([A-Za-z_][A-Za-z0-9_]*)=")
 ARITHMETIC_UPDATE = re.compile(r"\+\+|--|<<=|>>=|(?<![=!<>])=(?!=)")
 ARITHMETIC_NAME = re.compile(r"(?<![A-Za-z0-9_$])[A-Za-z_][A-Za-z0-9_]*")
-BRACED_PROGRAM = re.compile(r"(?:[a-z{},]|(?<=[{,])\.(?=[,}]))+")
+BRACED_PROGRAM = re.compile(r"(?:[A-Za-z0-9_{},-]|(?<=[{,])\.(?=[,}]))+")
 RUNTIME_OPTION = re.compile(r"-[A-Za-z]*[$`{]|`|\$\(|[${][^\s\\%\"]*$")
 SPLIT_REFERENCE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*[\"'\\]+[A-Za-z0-9_]")
 DESCRIPTOR_NAME = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}[<>]")
@@ -1754,8 +1754,11 @@ def names_set_by_handler(arguments):
 
 
 def names_set_by_arithmetic(command_text):
-    expressions = [part.rpartition("))")[0] for part in command_text.split("((")[1:]]
-    expressions += [part.partition("]")[0] for part in command_text.split("[")[1:]]
+    expressions = [
+        part.rpartition(closer)[0] or part
+        for opener, closer in (("((", "))"), ("[", "]"))
+        for part in command_text.split(opener)[1:]
+    ]
     return {name for text in expressions if ARITHMETIC_UPDATE.search(text) for name in ARITHMETIC_NAME.findall(text)}
 
 
@@ -1765,7 +1768,8 @@ def can_set_through_option(program, arguments):
     options = itertools.takewhile(
         lambda argument: argument != "--" and (argument.startswith("-") or RUNTIME_OPTION.match(argument)), arguments
     )
-    return any(RUNTIME_OPTION.match(option) or re.match(r"-[A-Za-z]*v", option) for option in options)
+    literal_options = itertools.takewhile(lambda argument: argument != "--", arguments)
+    return any(map(RUNTIME_OPTION.match, options)) or any(re.match(r"-[A-Za-z]*v", option) for option in literal_options)
 
 
 def can_set_unknown_name(program, arguments):
@@ -1822,7 +1826,7 @@ def settled_names(segments, command_text):
 
 
 def creates_temp_directory(raw):
-    options = raw.strip("$()").split()[1:]
+    options = re.sub(r"[\"'\\]", "", raw.strip("$()")).split()[1:]
     is_directory = "-d" in options or "--directory" in options
     return bool(FRESH_DIRECTORY.match(raw)) and is_directory and not any(map(MKTEMP_WITHOUT_DIRECTORY.match, options))
 
