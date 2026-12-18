@@ -110,10 +110,10 @@ Several skills use progressive disclosure. `SKILL.md` holds the spine, and branc
 ```bash
 mkdir -p ~/.claude/agents
 ln -s ~/.claude/skills/parallel-review/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md ~/.claude/agents/
-grep -l pr-review-toolkit ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md
+readlink ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md && cat ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md > /dev/null
 ```
 
-The last command lists both files when the links work, and fails when either is missing. An agent file you already have under the same name is left alone. Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description, the tool list and the logging rules, which now come from the reviewed project.
+The last command prints two link targets, and fails when a link or its target is missing. An agent file you already have under the same name is left alone and also makes it fail. Move that file aside and run the commands again. Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description, the tool list and the logging rules, which now come from the reviewed project.
 
 ## Bundled tooling (not slash commands)
 

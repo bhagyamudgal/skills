@@ -12,7 +12,7 @@ I choose the flags first, so that nothing outside the scope leaves the machine:
 - **Named files.** When every tracked change lies inside the scope, I keep only the findings on those paths. When the other changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload still holds a change outside the scope, the member is `unavailable(scope cannot be restricted)` and does not run.
 - **Base.** It never passes `--base-commit`, which would widen the review past the scope.
 
-Then I read everything the run would upload with those flags: the tracked changes in `git diff HEAD`, and, with `--include-untracked`, the content of each file `git ls-files --others --exclude-standard` lists, since `git diff` prints nothing for an untracked file. When one cannot be read, the member is `unavailable(check incomplete)`.
+Then I read exactly what those flags upload, in full and nothing else: `git diff HEAD`, and, with `--include-untracked`, the content of each file `git ls-files --others --exclude-standard` lists, since `git diff` prints nothing for an untracked file. With `--dir <dir>` I add `-- <dir>` to both commands. Output that was cut off counts as unread until I read the rest. When any of it stays unread, or a binary file other than an image or font is in the set, the member is `unavailable(check incomplete)`.
 
 When I find a secret, the member is `unavailable(secret in upload)` and does not run. I report a secret by file and line only, never its value.
 
