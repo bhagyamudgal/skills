@@ -28,7 +28,7 @@ When member 2 is on the roster, I load `${CLAUDE_SKILL_DIR}/references/coderabbi
 
 On every host, a member whose run exits non-zero, hits an auth or rate limit, times out, reports `review_skipped`, or returns empty output is `unavailable(<reason>)`. A missing CodeRabbit CLI counts the same way. I never fill an unavailable member's place with a stand-in.
 
-I size the roster to the diff before I name it. `done` runs this skill after every task, so an unsized roster charges a one-line fix what a rewrite costs. I measure the Step 1 scope with `git diff --shortstat HEAD -- <paths>` when files were specified, or bare `git diff --shortstat HEAD` when they were not, and add the line count of every untracked file in scope.
+I size the roster to the diff before I name it. `done` runs this skill after every task, so an unsized roster charges a one-line fix what a rewrite costs. I measure the Step 1 scope with `git diff --shortstat HEAD -- <paths>` when files were specified, or bare `git diff --shortstat HEAD` when they were not, and add every untracked file in scope to both the file count and the line count.
 
 I take the first bullet that matches.
 

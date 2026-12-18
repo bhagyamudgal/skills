@@ -9,10 +9,17 @@ I take the `coderabbit` on `PATH` or at `~/.local/bin/coderabbit`, never a copy 
 I choose the flags first, so that nothing outside the scope leaves the machine:
 
 - **Untracked files.** One is in scope when this task created it or Step 1 named it. I pass `--include-untracked` when every untracked file is in scope. When some are not, but one directory holds every scoped file and none of those, I pass `--include-untracked --dir <dir>`. Otherwise I run without the flag. When that leaves an in-scope new file out and the run completes, this member's one final state reads `reported, unavailable(new files: <names>)`.
-- **Named files.** When every tracked change lies inside the scope, I keep only the findings on those paths. When the other changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload still holds a change outside the scope, the member is `unavailable(scope cannot be restricted)` and does not run.
+- **Named files.** When every tracked change, staged or unstaged, lies inside the scope, I keep only the findings on those paths. When the other changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload still holds a change outside the scope, the member is `unavailable(scope cannot be restricted)` and does not run.
 - **Base.** It never passes `--base-commit`, which would widen the review past the scope.
 
-Then I read exactly what those flags upload, in full and nothing else: `git diff HEAD`, and, with `--include-untracked`, the content of each file `git ls-files --others --exclude-standard` lists, since `git diff` prints nothing for an untracked file. With `--dir <dir>` I add `-- <dir>` to both commands. Output that was cut off counts as unread until I read the rest. When any of it stays unread, or a binary file other than an image or font is in the set, the member is `unavailable(check incomplete)`.
+Then I read exactly what those flags upload, in full and nothing else. The CLI sends the staged or the unstaged diff of each file, the whole content of every changed file, and a CodeRabbit config file. So I read:
+
+- `git diff --cached` and `git diff`, never `git diff HEAD`, which hides a staged line that was later removed from the file.
+- The whole of each file that either command lists with `--name-only --no-renames` and that is still on disk. A file removed from git but kept on disk still uploads.
+- With `--include-untracked`, each file `git ls-files --others --exclude-standard` lists.
+- Each `.coderabbit.yaml`, `.coderabbit.yml`, `coderabbit.yaml` or `coderabbit.yml` at the root, in the directory I run from, and in `<dir>`.
+
+With `--dir <dir>` I add `-- <dir>` to every git command. Output that was cut off counts as unread until I read the rest. When any of it stays unread, or a binary file other than an image or font is in the set, the member is `unavailable(check incomplete)`.
 
 When I find a secret, the member is `unavailable(secret in upload)` and does not run. I report a secret by file and line only, never its value.
 
