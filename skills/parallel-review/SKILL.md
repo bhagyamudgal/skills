@@ -22,9 +22,9 @@ I name the roster first, then launch every member in parallel.
 
 Members 1, 3, 4 and 5 are Agent tool `subagent_type` dispatches. Member 2 is a shell command I run myself. `/web-interface-guidelines`, `/rams` and `/backend-perf` are skills, not agent types, so members 4 and 5 are `general-purpose` agents prompted to invoke them.
 
-On a host without Claude Code agent types, such as Codex or OpenCode, I dispatch each member as the host's general agent (Codex `spawn_agent`, OpenCode `general`) with that member's lens in the prompt. The lens for members 1 and 3 is the body of `${CLAUDE_SKILL_DIR}/agents/lean-code-reviewer.md` and `${CLAUDE_SKILL_DIR}/agents/lean-silent-failure-hunter.md`. When that file cannot be read, the member is `unavailable(lens not loaded)`. I run member 2 the same way as on Claude Code, and name the dispatch type I used in the roster.
+On a host without Claude Code agent types, such as Codex or OpenCode, I dispatch each member as the host's general agent (Codex `spawn_agent`, OpenCode `general`) with that member's lens in the prompt. The lens for members 1 and 3 is the body of `${CLAUDE_SKILL_DIR}/agents/lean-code-reviewer.md` and `${CLAUDE_SKILL_DIR}/agents/lean-silent-failure-hunter.md`. When that file is missing, empty or unreadable, the member is `unavailable(lens not loaded)`. I run member 2 the same way as on Claude Code, and name the dispatch type I used in the roster.
 
-When member 2 is on the roster, I load `${CLAUDE_SKILL_DIR}/references/coderabbit.md` before dispatching and follow it. It holds the trust, secret and upload-scope checks, the command, and how to read the output.
+When member 2 is on the roster, I load `${CLAUDE_SKILL_DIR}/references/coderabbit.md` before dispatching and follow it. It holds the trust, secret and upload-scope checks, the command, and how to read the output. When it is missing, empty or unreadable, member 2 is `unavailable(reference not loaded)` and does not run.
 
 On every host, a member whose run exits non-zero, hits an auth or rate limit, times out, reports `review_skipped`, or returns empty output is `unavailable(<reason>)`. A missing CodeRabbit CLI counts the same way. I never fill an unavailable member's place with a stand-in.
 
