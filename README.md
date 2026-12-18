@@ -103,6 +103,20 @@ Every row below is one installable skill (`skills/<name>/SKILL.md`, which is wha
 
 Several skills use progressive disclosure. `SKILL.md` holds the spine, and branch-specific material sits in `references/` (or `modes/` for `design-director`), loaded only when that branch fires. Load instructions use `${CLAUDE_SKILL_DIR}/` so they resolve against the skill directory rather than the user's repo.
 
+### Lean reviewer agents
+
+`parallel-review` and `review-pr` dispatch two Claude Code agents kept in `skills/parallel-review/agents/`. They carry the instructions of the `pr-review-toolkit` plugin's reviewers and only the Bash and Read tools, so each run starts with about a third less context. With the skills installed globally, link them once per machine. The links follow every later update of the skill:
+
+```bash
+mkdir -p ~/.claude/agents
+for agent in lean-code-reviewer lean-silent-failure-hunter; do
+  source=~/.claude/skills/parallel-review/agents/$agent.md
+  if [ -f "$source" ]; then ln -sfn "$source" ~/.claude/agents/$agent.md; else echo "missing: $source"; fi
+done
+```
+
+Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description and the tool list.
+
 ## Bundled tooling (not slash commands)
 
 | Folder | Purpose |
