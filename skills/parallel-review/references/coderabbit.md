@@ -8,7 +8,7 @@ I take the `coderabbit` on `PATH` or at `~/.local/bin/coderabbit`, never a copy 
 
 I choose the flags first, so that nothing outside the scope leaves the machine:
 
-- **Untracked files.** One is in scope when this task created it or Step 1 named it. I pass `--include-untracked` only when every untracked file is in scope. When `--dir <dir>` can leave the others out, I add it. Otherwise I drop the flag, and the coverage line adds `unavailable(new files not reviewed: <names>)` to this member's state.
+- **Untracked files.** One is in scope when this task created it or Step 1 named it. I pass `--include-untracked` when every untracked file is in scope. When some are not, but one directory holds every scoped file and none of those, I pass `--include-untracked --dir <dir>`. Otherwise I run without the flag. When that leaves an in-scope new file out and the run completes, this member's one final state reads `reported, unavailable(new files: <names>)`.
 - **Named files.** When every tracked change lies inside the scope, I keep only the findings on those paths. When the other changes all sit outside one directory that holds every scoped file, I add `--dir <dir>`. When any file the run would upload still holds a change outside the scope, the member is `unavailable(scope cannot be restricted)` and does not run.
 - **Base.** It never passes `--base-commit`, which would widen the review past the scope.
 
