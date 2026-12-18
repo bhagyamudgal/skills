@@ -318,9 +318,9 @@ Substitute `<SKILL_DIR>`, the shared preamble, and the ground-truth block per `$
 
 Only dispatch if `INCLUDE_SILENT_FAILURE_HUNTER = true`.
 
-- `subagent_type`: `pr-review-toolkit:silent-failure-hunter`
+- `subagent_type`: `lean-silent-failure-hunter`, or `pr-review-toolkit:silent-failure-hunter` when the host does not list it, named in the Phase 4 output header
 
-The context packet is PART OF THE PROMPT, not commentary around it. Dispatch the `### Subagent 2 (conditional)` packet in `${CLAUDE_SKILL_DIR}/references/dispatch-prompts.md` verbatim, with `<GROUND_TRUTH>` substituted. Handed only a URL, this subagent has no idea what the PR is for or what earlier rounds closed, so it re-finds settled issues and misses the rest.
+The context packet is PART OF THE PROMPT, not commentary around it. Dispatch the `### Subagent 2 (conditional)` packet in `${CLAUDE_SKILL_DIR}/references/dispatch-prompts.md` verbatim, with `<GROUND_TRUTH>` substituted.
 
 
 ### Subagent 3 (conditional): Cross-cutting reviewer
