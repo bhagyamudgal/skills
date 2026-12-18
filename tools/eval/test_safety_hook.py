@@ -4,6 +4,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HOOK = pathlib.Path(__file__).resolve().parent.parent / "safety-hook" / "safety-hook.py"
@@ -11,6 +12,7 @@ HOME = "/home/user"
 PROJECT = f"{HOME}/project"
 BLOCKED_EXIT = 2
 ALLOWED_EXIT = 0
+SPEED_LIMIT_SECONDS = 3
 INHERITED_SETTINGS = ("SAFETY_HOOK_PROTECTED_DIRS", "CDPATH")
 
 BLOCKED_COMMANDS = [
@@ -459,6 +461,85 @@ BLOCKED_COMMANDS = [
     'K=xsettings.json; cd ~/.claude && rm "${K#x}"',
     'E=~/.ssh/id_rsa; D="$E"; C="$D"; B="$C"; A="$B"; Z="$A"; rm "$Z"',
     'A=/tmp/home/user/.ssh/x; K="$A"; rm "${K#/tmp}"',
+    "rm -rf $S/base",
+    "cd src && S=/tmp/scratch; rm -rf $S/home",
+    "(cd src) && S=/tmp/scratch; rm -rf $S/home",
+    "test -d x || S=/tmp/scratch; rm -rf $S/home",
+    "if test -d x; then S=/tmp/scratch; fi; rm -rf $S/home",
+    "if test -d x\nthen\nS=/tmp/scratch\nfi\nrm -rf $S/home",
+    "(S=/tmp/scratch); rm -rf $S/home",
+    "S=/tmp/scratch | cat; rm -rf $S/home",
+    "S=/tmp/scratch & rm -rf $S/home",
+    "S=/tmp/scratch true; rm -rf $S/home",
+    "rm -rf $S/home; S=/tmp/scratch",
+    "S=/tmp/scratch; S=/home/user; rm -rf $S",
+    "S=/tmp/scratch; for d in 1 2; do rm -rf $S; S=/home/user; done",
+    "S=/tmp/scratch; read -r S < list; rm -rf $S",
+    "S=/tmp/scratch; unset S; rm -rf $S/home",
+    "S=/tmp/scratch; for S in /home/user; do rm -rf $S; done",
+    "S=/tmp/scratch; source ./env.sh; rm -rf $S/home",
+    "S=/tmp/scratch; . ./env.sh; rm -rf $S/home",
+    "S=/tmp/scratch; bash -c 'S=/home/user; rm -rf $S'",
+    "S=/tmp/scratch; bash -c 'rm -rf $S/home'",
+    "S=/tmp; rm -rf $S",
+    "S=/home/user; rm -rf $S",
+    "S=/home/user/other; rm -rf $S",
+    "S=/tmp/scratch; rm -rf $S/../../home",
+    "S='/tmp/a /etc'; rm -rf $S",
+    "S=/tmp/scratch/x; rm -rf $S:h",
+    "d=$(mktemp -d); rm -rf $d/home",
+    'd=$(mktemp -d); rm -rf "$d"/*',
+    "d=$(mktemp -d); d=$HOME; rm -rf $d",
+    "d=$(cat dir.txt); rm -rf $d",
+    "F=~/.ssh/config.bak; echo x > ${F%.bak}",
+    "K=$UNKNOWN/x; rm ${K#/tmp}",
+    "cat <<EOF\n\\`note\\` `rm -rf /etc`\nEOF",
+    "cat <<EOF\n\\\\$(rm -rf /etc)\nEOF",
+    'bash -c "S=/tmp/scratch; rm -rf $S/home"',
+    'bash -c "S=/tmp/scratch; cd $S && rm -rf *"',
+    'bash -c "F=/tmp/a.bak; echo x > ${F%.bak}/home"',
+    'timeout 5 bash -c "cd /tmp; OUT=out; rm -rf $OUT/usr"',
+    'trap "S=/tmp/scratch; rm -rf $S/home" EXIT',
+    'echo "S=/tmp/scratch; rm -rf $S/home" | bash',
+    "bash <<EOF\nS=/tmp/scratch\nrm -rf $S/home\nEOF",
+    'bash <<< "S=/tmp/scratch; rm -rf $S/home"',
+    'bash <<EOF\nout="\\$(git reset --hard)"\nEOF',
+    "bash <<EOF\nout=\\`rm -rf /etc\\`\nEOF",
+    'cat <<EOF | bash\necho "\\$(rm -rf ~/old)"\nEOF',
+    "S=/tmp/scratch; if [ -f .env ]; then . ./.env; fi; rm -rf $S/home",
+    "S=/tmp/scratch; for f in *.sh; do . $f; done; rm -rf $S",
+    "S=/tmp/scratch; if . ./env; then rm -rf $S/home; fi",
+    "S=/tmp/scratch; command . ./.env; rm -rf $S/home",
+    'for f in ~/.zsh*.bak; do mv "$f" "${f%.bak}"; done',
+    'for f in ~/.zshrc*; do cp "$f" "${f%.bak}"; done',
+    'for f in /tmp/{a,b}/home/user/.bashrc; do cp x "${f#/tmp/a}"; done',
+    'for f in /tmp/a.bak \\\n ~/.zshrc.bak; do cp "$f" "${f%.bak}"; done',
+    'for f in /tmp/a.bak \\\n ~/.ssh/config.bak; do rm "${f%.bak}"; done',
+    "S=/tmp/scratch; read -r -d ';' S < list; rm -rf $S",
+    'S=/tmp/scratch; read -p "Directory; enter to keep: " S; rm -rf $S',
+    "S=/tmp/scratch; read -r \\\n S < list; rm -rf $S",
+    "_=/tmp/scratch; rm -rf $_/home",
+    "IFS=/; S=/tmp/scratch; rm -rf $S",
+    "S=/tmp/scratch < missing; rm -rf $S/home",
+    'd=$(mktemp -d "/home/user/my work/x.XXXX"); rm -rf $d',
+    "F=/tmp/a; F+=/../../home/user/.bashrc; echo x > ${F#q}",
+    "S=/tmp/scratch; [ -s .env ] && \\. ./.env; rm -rf $S/home",
+    "S=/tmp/scratch; case $E in prod) . ./prod.env;; esac; rm -rf $S/home",
+    "S=/tmp/scratch; FOO=1 . ./env; rm -rf $S/home",
+    "S=/tmp/scratch; function load { . ./.env; }; load; rm -rf $S/home",
+    "S=/tmp/scratch; 2>/dev/null . ./.env; rm -rf $S/home",
+    'S=/tmp/scratch; "source" ./env.sh; rm -rf $S/home',
+    'S=/tmp/scratch; "unset" S; rm -rf $S/home',
+    "S=/tmp/scratch; printf -v S %s /home/user; rm -rf $S",
+    'X="/home/user/my work"; d=$(mktemp -d "$X/x.XXXX"); rm -rf $d',
+    "F=/home/user/.zshrc.bak; read -r F < list; echo x > ${F%.bak}",
+    'for f in "/tmp/a;b.bak" ~/.ssh/config.bak; do rm "${f%.bak}"; done',
+    'f=~/.zshrc; cp x "/${f#/}"',
+    "F=/home/user/\\.zshrc.bak; cp x ${F%.bak}",
+    "IFS=', /'; S=/tmp/scratch; rm -rf $S",
+    "IFS=/ S=/tmp/scratch; rm -rf $S",
+    "F=~/.zshrc; echo x > ${F%rc\\*}",
+    'F=~/.zshrc; echo x > "${F%"rc*"}"',
     "echo x > ~/.claude/settings$EXT",
     'echo key >> ~/.ssh/authorized$SUFFIX',
 ]
@@ -713,6 +794,30 @@ ALLOWED_COMMANDS = [
     'echo x > "$TMPDIR/out.log"',
     'echo x > ~/.claude/projects/p/memory/$NAME.md',
     'SRC=$(git ls-files | head -1); cp "$SRC" "${SRC%.ts}.copy.ts"',
+    "S=/tmp/claude-501/scratch; rm -rf $S/base",
+    'S=/tmp/claude-501/scratch; rm -rf "$S"',
+    "S=/tmp/claude-501/scratch; W=$S/port; rm -rf ${W}",
+    "S=/tmp/claude-501/scratch && cd src && rm -rf $S/base",
+    "cd src && S=/tmp/claude-501/scratch && rm -rf $S/base",
+    "S=/tmp/scratch; export STATE=$S/state && rm -rf $STATE",
+    "S=/tmp/scratch; cd $S && rm -rf repo",
+    "S=/tmp/scratch; cd $S && echo x > .gitignore",
+    "S=/tmp/scratch; cd $S/app && echo x > ../build.log",
+    "d=$(mktemp -d); git status; rm -rf $d",
+    'd=$(mktemp -d -p /tmp/scratch snap.XXXX) && rm -rf "$d"',
+    "for b in bhagya/one bhagya/two; do n=${b#bhagya/}; bun test > /tmp/verify-$n.log; done",
+    "for p in 186:core 187:other; do n=${p%%:*}; echo x > /tmp/rb-$n.md; done",
+    'for step in lint build; do bun $step > "/tmp/gate-${step// /_}.log"; done',
+    "for r in org/repo; do echo x > /tmp/${r//\\//_}.txt; done",
+    "F=/tmp/issue.md; echo x > ${F%.md}.fetched.md",
+    'd=$(mktemp -d "$TMPDIR/snap.XXXX"); rm -rf "$d"',
+    "S=/tmp/scratch; while IFS= read -r line; do echo $line; done < list; rm -rf $S/out",
+    "S=/tmp/scratch; find . -name '*.log'; git add . ; rm -rf $S/out",
+    "cat > /tmp/run.sh <<EOF\nout=\\$(git status)\nEOF",
+    "S=/tmp/scratch; d=$(mktemp -d $S/snap.XXXX); rm -rf $d",
+    "for f in /tmp/a.tar.gz; do echo x > ${f%%.*}.txt; echo x > ${f##*/}.txt; echo x > ${f#*/}.txt; done",
+    'F=/tmp/a.md; echo x > ${F%".md"}.txt',
+    "cat > /tmp/note.md <<EOF\nthe \\`$SD/references\\` path and \\` alone\nEOF",
 ]
 
 ALLOWED_WITH_PROTECTED_DIRS = [
@@ -770,6 +875,25 @@ class SafetyHookRulesTest(unittest.TestCase):
     def test_other_tools_pass_through(self):
         raw = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}, "cwd": PROJECT})
         self.assertEqual(run_hook("", raw=raw).returncode, ALLOWED_EXIT)
+
+
+class SafetyHookSpeedTest(unittest.TestCase):
+    def test_long_repetitive_commands_finish_well_before_the_hook_timeout(self):
+        fillers = {
+            "reassigning words": "read " * 13_000,
+            "blank lines": "\n" * 60_000,
+            "open brackets": "a[" * 30_000,
+            "repeated trims": "${S%%*y}" * 6_000,
+            "repeated words": "; rm " + "${S%x} " * 9_000,
+            "trims over many loop values": "; for i in " + " ".join(f"/{index}{'/y' * 235}" for index in range(60)) + "; do rm " + " ".join(f"${{i%%*{index}}}" for index in range(2_300)) + "; done",
+            "loop words": "; for i in " + "ab " * 60 + "; do rm " + "${i#a} " * 8_000 + "; done",
+            "distinct trims": "; rm " + " ".join(f"${{S%%*{index}}}" for index in range(5_000)),
+        }
+        for name, filler in fillers.items():
+            with self.subTest(name):
+                started = time.monotonic()
+                run_hook(f"S=/tmp/{'x' * 400}; echo > /tmp/{filler}")
+                self.assertLess(time.monotonic() - started, SPEED_LIMIT_SECONDS)
 
 
 class SafetyHookFailsClosedTest(unittest.TestCase):

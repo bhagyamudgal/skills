@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import collections
+import functools
 import itertools
 import json
 import os
@@ -15,6 +17,7 @@ MAX_WRAPPERS = 32
 MAX_DIRECTORY_CANDIDATES = 8
 MAX_BOUND_WORDS = 64
 MAX_BINDING_DEPTH = 4
+MAX_TRACKED_VALUE_LENGTH = 512
 MAX_SEGMENT_ANALYSES = 40_000
 MAX_PARSED_CHARACTERS = 4 * MAX_COMMAND_LENGTH
 EXTRA_PROTECTED_VARIABLE = "SAFETY_HOOK_PROTECTED_DIRS"
@@ -37,6 +40,15 @@ SHELL_RC_FILES = {
 }
 FISH_CONFIG_DIR = ".config/fish"
 RESERVED_WORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}"}
+COMPOUND_WORDS = RESERVED_WORDS | {"for", "case", "select", "function", "coproc"}
+UNTRACKED_VARIABLES = {
+    "HOME", "PWD", "OLDPWD", "IFS", "_", "GROUPS", "FUNCNAME", "DIRSTACK", "RANDOM", "SECONDS", "LINENO",
+    "UID", "EUID", "PPID",
+}
+SOURCING_PROGRAMS = {".", "source", "eval"}
+REASSIGNING_PROGRAMS = {"unset", "read", "mapfile", "readarray", "let", "getopts", "local", "declare", "typeset", "readonly"}
+DECLARING_PROGRAMS = {"export", "local", "declare", "typeset", "readonly"}
+PROGRAM_PREFIXES = RESERVED_WORDS | {"builtin", "command", "time", "-p"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 DB_CLIENTS = {
@@ -73,6 +85,16 @@ APT_PACKAGE = re.compile(r"^[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?(=[A-Za-z0-9.+:~-]
 SUDO_FLAG = re.compile(r"^-[nS]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 CHMOD_MODE = re.compile(r"^([0-7]{3,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*)$")
+ASSIGNED_VALUE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+WHOLE_REFERENCE = re.compile(r"^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$")
+PLAIN_REFERENCE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_\[:]))")
+LITERAL_VALUE = re.compile(r"^[^\s$`*?\[\]{}\\;|&<>()]+$")
+FRESH_DIRECTORY = re.compile(r"^\$\(\s*mktemp(?:\s+(?:\"[^\"\s`(]*\"|'[^'\s]*'|[^\s\"'\\;|&()`<>]+))*\s*\)$")
+SCRIPT_CHARACTERS = re.compile(r"[\s;|&<>()]")
+REPLACEMENT = re.compile(r"^(//?)((?:\\.|[^/\\])+)(?:/(.*))?$", re.DOTALL)
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ASSIGNED_NAME = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)(?:\[|\+?=)")
+HEREDOC_ESCAPE = re.compile(r"\\([$`\\]|\n)")
 VARIABLE_REFERENCE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 PARAMETER_FALLBACK = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]([^}]*)\}")
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")
@@ -190,6 +212,7 @@ class Segment:
         self.reset_from = reset_from
         self.terminator = None
         self.write_targets = []
+        self.is_redirected = False
         self.input_texts = []
         self.nested_texts = []
 
@@ -200,11 +223,13 @@ class Segment:
 class Call:
     def __init__(
         self, cwd, protected_dirs, working_dir, nesting, segment, from_stdin=False, placeholders=None,
-        is_cdpath_set=False, budget=None, command_text="",
+        is_cdpath_set=False, budget=None, command_text="", fresh_names=frozenset(), changed_names=None,
     ):
         self.cwd = cwd
         self.command_text = command_text
         self.budget = budget
+        self.fresh_names = fresh_names
+        self.changed_names = changed_names
         self.is_cdpath_set = is_cdpath_set
         self.protected_dirs = protected_dirs
         self.working_dir = working_dir
@@ -262,6 +287,9 @@ def extract_substitutions(text):
     found = []
     index = 0
     while index < len(text):
+        if text[index] == "\\":
+            index += 2
+            continue
         if text.startswith("$(", index) and not text.startswith("$((", index):
             end = find_closing(text, index + 2, "(", ")")
             found.append(text[index + 2:end])
@@ -310,6 +338,7 @@ class CommandParser:
         word, is_quoted = self.current_word(), self.is_word_quoted
         self.word, self.is_word_quoted = None, False
         kind, self.redirect = self.redirect, None
+        self.segment.is_redirected = self.segment.is_redirected or kind is not None
         if kind is None:
             self.segment.words.append(word)
         elif kind == "write" or (kind == "duplicate" and not (word.isdigit() or word == "-")):
@@ -505,10 +534,14 @@ class CommandParser:
                     break
                 body.append(line)
             joined = "\n".join(body)
-            segment.input_texts.append(joined)
+            segment.input_texts.append(joined if is_quoted else HEREDOC_ESCAPE.sub(unescape_heredoc, joined))
             if not is_quoted:
                 segment.nested_texts.extend(extract_substitutions(joined))
         self.heredocs = []
+
+
+def unescape_heredoc(match):
+    return "" if match.group(1) == "\n" else match.group(1)
 
 
 def is_within(path, root):
@@ -715,9 +748,12 @@ def runtime_word_problem(word, call):
     return None
 
 
+@functools.lru_cache(maxsize=None)
 def bound_values(name, command_text):
+    if f"{name}=" not in command_text and "for" not in command_text:
+        return []
     assignments = re.findall(rf"(?:^|[\s;&|('\"]){name}=(\"[^\"]*\"|'[^']*'|[^\s;&|()]*)", command_text)
-    loops = re.findall(rf"\bfor\s+{name}\s+in\s+([^;\n]*)", command_text)
+    loops = re.findall(rf"\bfor\s+{name}\s+in\s+((?:\"[^\"]*\"|'[^']*'|[^;\n])*)", command_text)
     values = assignments + [word for loop in loops for word in loop.split()]
     return [re.sub(r"[\"']", "", value) for value in values]
 
@@ -726,16 +762,75 @@ def has_literal_text(value):
     return bool(re.sub(r"\$\{[^}]*\}|\$\w+|\$|`", "", value).strip())
 
 
-def substitute_name(raw, words, name, values):
+def strip_matching(value, operator, pattern):
+    head, star, tail = pattern.partition("*")
+    is_longest = len(operator) == 2
+    if operator.startswith("#"):
+        if not value.startswith(head):
+            return value
+        start = len(head)
+        end = (value.rfind if is_longest else value.find)(tail, start) if star else start
+        return value if end < 0 else value[end + len(tail):]
+    if not value.endswith(tail if star else head):
+        return value
+    end = len(value) - len(tail if star else head)
+    start = (value.find if is_longest else value.rfind)(head, 0, end) if star else end
+    return value if start < 0 else value[:start]
+
+
+def transformed_value(value, transform):
+    if len(value) > MAX_TRACKED_VALUE_LENGTH or is_runtime_value(value) or is_runtime_value(transform):
+        return None
+    if first_glob_index(value) >= 0 or "{" in value or "\\" in value:
+        return None
+    value = re.sub(r"^~(?=/)", HOME, value)
+    operator = re.match(r"##?|%%?", transform)
+    replacement = REPLACEMENT.match(transform)
+    if operator:
+        parts = [transform[operator.end():]]
+    elif replacement:
+        parts = [replacement.group(2), replacement.group(3) or ""]
+    else:
+        return None
+    pattern, *substitutes = [re.sub(r"[\"'\\]", "", part) for part in parts]
+    pattern = re.sub(r"^~(?=/)", HOME, pattern)
+    if operator:
+        has_quoted_glob = first_glob_index(pattern) >= 0 and re.search(r"[\"'\\]", parts[0])
+        if pattern.count("*") > 1 or "?" in pattern or "[" in pattern or has_quoted_glob:
+            return None
+        return strip_matching(value, operator.group(), pattern)
+    substitute = substitutes[0]
+    if not pattern or pattern[0] in "#%" or first_glob_index(pattern) >= 0 or "&" in substitute:
+        return None
+    return value.replace(pattern, substitute, -1 if replacement.group(1) == "//" else 1)
+
+
+def transform_word(word, name, value, command_text):
+    reference = re.compile(rf"\$\{{{name}([#%/][^}}]*)\}}")
+    if any(match.group() not in command_text for match in reference.finditer(word)):
+        return None
+    results = [transformed_value(value, transform) for transform in reference.findall(word)]
+    return None if None in results else reference.sub(lambda _match: results.pop(0), word)
+
+
+def substitute_name(raw, words, name, values, command_text, can_transform):
+    if len(words) * len(values) > MAX_BOUND_WORDS:
+        raise Blocked(f"rm target {raw} has too many possible values to check")
+    pairs = [(word, value) for word in words for value in values]
+    if can_transform:
+        transformed = [(transform_word(word, name, value, command_text), value) for word, value in pairs]
+        if all(word is not None for word, _value in transformed):
+            pairs = transformed
     reference = re.compile(rf"\$\{{{name}(?:[:?#%/^,][^}}]*)?\}}|\${name}(?![A-Za-z0-9_])")
     transform = re.compile(rf"\$\{{{name}(?:[#%/^,]|:[0-9 ])")
     is_followable = not any(has_literal_text(value) or VARIABLE_REFERENCE.search(value) for value in values)
-    if any(transform.search(word) for word in words) and not is_followable:
-        raise Blocked(f"rm target {raw} trims a value the hook cannot follow")
-    return [reference.sub(lambda _match: value, word) for word in words for value in values]
+    if any(transform.search(word) for word, _value in pairs) and not is_followable:
+        raise Blocked(f"{raw} trims a value the hook cannot follow")
+    return [reference.sub(lambda _match: value, word) for word, value in pairs]
 
 
-def substitute_bindings(raw, command_text):
+@functools.lru_cache(maxsize=None)
+def substitute_bindings(raw, command_text, changed_names):
     words, seen = [raw], set()
     for _depth in range(MAX_BINDING_DEPTH + 1):
         names = {name for word in words for name in VARIABLE_REFERENCE.findall(word)} - seen
@@ -745,14 +840,13 @@ def substitute_bindings(raw, command_text):
             return words
         seen |= names
         for name, values in bound.items():
-            words = substitute_name(raw, words, name, values)
-            if len(words) > MAX_BOUND_WORDS:
-                raise Blocked(f"rm target {raw} has too many possible values to check")
+            can_transform = changed_names is not None and name not in changed_names
+            words = substitute_name(raw, words, name, values, command_text, can_transform)
     raise Blocked(f"rm target {raw} chains more bindings than the hook follows")
 
 
 def check_runtime_file_deletion(raw, call):
-    for word in [raw] + substitute_bindings(raw, call.command_text):
+    for word in [raw] + substitute_bindings(raw, call.command_text, None if call.nesting else call.changed_names):
         problem = runtime_word_problem(word, call)
         if problem:
             raise Blocked(f"rm target {raw} {problem}")
@@ -772,6 +866,9 @@ def judge_deletion(raw, is_recursive, call):
         check_runtime_file_deletion(raw, call)
         return
     if path is None:
+        whole = WHOLE_REFERENCE.match(raw)
+        if whole and (whole.group(1) or whole.group(2)) in call.fresh_names:
+            return
         raise Blocked(f"cannot resolve the rm target {raw}")
     glob_index = first_glob_index(path)
     if glob_index >= 0:
@@ -809,7 +906,7 @@ def check_write_target(raw, call):
     path = resolve_path(raw, call.cwd)
     if path is None and is_runtime_value(raw):
         check_runtime_write_prefix(raw, call)
-        for word in substitute_bindings(raw, call.command_text):
+        for word in substitute_bindings(raw, call.command_text, None if call.nesting else call.changed_names):
             if not is_runtime_value(word):
                 check_write_target(word, call)
     if path is None and call.cwd is None and is_sensitive_relative(raw):
@@ -1688,6 +1785,86 @@ def changed_directory(command, cwd, is_cdpath_set):
     return None if target == "-" or is_cdpath_search else resolve_path(target, cwd)
 
 
+def names_changed_by_commands(segments):
+    changed = set()
+    for segment in segments:
+        body = segment.words[2:] if segment.words[:1] == ["function"] else segment.words
+        words = list(itertools.dropwhile(PROGRAM_PREFIXES.__contains__, body))
+        assignments = list(itertools.takewhile(ASSIGNMENT.match, words))
+        program, *arguments = words[len(assignments):] or [None]
+        is_declaration = program is None or program in DECLARING_PROGRAMS
+        if program in SOURCING_PROGRAMS or (is_declaration and any(word.startswith("IFS") for word in words)):
+            return None
+        changed.update(word.partition("+=")[0] for word in words if ASSIGNMENT.match(word) and "+=" in word)
+        if program in REASSIGNING_PROGRAMS or (program == "printf" and arguments[:1] == ["-v"]):
+            changed.update(name for argument in arguments for name in NAME.findall(argument))
+    return frozenset(changed)
+
+
+def settled_names(segments, call):
+    if call.nesting or call.changed_names is None:
+        return frozenset()
+    counts = collections.Counter(ASSIGNED_NAME.findall(call.command_text))
+    loop_names = {
+        name for segment in segments for keyword, name in zip(segment.words, segment.words[1:])
+        if keyword in ("for", "select")
+    }
+    return frozenset(name for name, count in counts.items() if count == 1) - call.changed_names - loop_names
+
+
+class BindingState:
+    def __init__(self, settled):
+        self.settled_names = settled
+        self.values = {}
+        self.fresh_names = frozenset()
+        self.chained = set()
+        self.is_skippable = False
+        self.is_compound = False
+        self.previous = None
+
+    def expand(self, word):
+        if len(word) > MAX_PATH_LENGTH or SCRIPT_CHARACTERS.search(word):
+            return word
+        return PLAIN_REFERENCE.sub(
+            lambda match: self.values.get(match.group(1) or match.group(2), match.group()), word
+        )
+
+    def advance(self, segment, is_subshell):
+        words = segment.words
+        self.is_compound = self.is_compound or bool(words and words[0] in COMPOUND_WORDS)
+        self.is_skippable = self.is_skippable or self.previous in ("||", ")")
+        assignments = [ASSIGNED_VALUE.match(word) for word in (words[1:] if words[:1] == ["export"] else words)]
+        can_bind = not (
+            self.is_compound or self.is_skippable or is_subshell or segment.depth or segment.is_redirected
+        )
+        if can_bind and assignments and all(assignments):
+            for assignment in assignments:
+                self.bind(*assignment.groups())
+        if segment.terminator != "&&":
+            self.forget(self.chained)
+            self.chained = set()
+        if segment.terminator not in AND_OR_JOINERS and segment.terminator != ")":
+            self.is_skippable = False
+        self.previous = segment.terminator
+
+    def bind(self, name, raw):
+        if name in UNTRACKED_VARIABLES or name not in self.settled_names:
+            return
+        value = self.expand(raw)
+        is_space_free = all(used == "TMPDIR" or used in self.values for used in VARIABLE_REFERENCE.findall(raw))
+        if FRESH_DIRECTORY.match(raw) and is_space_free:
+            self.fresh_names |= {name}
+        elif LITERAL_VALUE.match(value) and len(value) <= MAX_TRACKED_VALUE_LENGTH:
+            self.values[name] = value
+        if self.previous == "&&":
+            self.chained.add(name)
+
+    def forget(self, names):
+        self.fresh_names -= names
+        for name in names:
+            self.values.pop(name, None)
+
+
 class DirectoryState:
     def __init__(self, directories):
         self.directories = directories
@@ -1802,6 +1979,9 @@ def analyze_text(text, call):
         terminator = segments[index].terminator
         is_background[index] = terminator == "&" or (terminator in AND_OR_JOINERS and is_background[index + 1])
     states = [DirectoryState((call.cwd,))]
+    if not call.nesting:
+        call = call.derive(changed_names=names_changed_by_commands(segments))
+    bindings = BindingState(settled_names(segments, call))
     pipelines = {}
     for index, segment in enumerate(segments):
         del states[segment.depth + 1:]
@@ -1814,19 +1994,22 @@ def analyze_text(text, call):
         if len(state.directories) > MAX_DIRECTORY_CANDIDATES:
             raise Blocked("too many directory changes that may fail to check")
         commands = []
+        words = [bindings.expand(word) for word in segment.words]
+        write_targets = [bindings.expand(target) for target in segment.write_targets]
         for position, directory in enumerate(state.directories):
             spend_budget(call, 0, 1)
-            local = call.derive(cwd=directory, segment=segment, from_stdin=False, placeholders=None)
+            local = call.derive(cwd=directory, segment=segment, from_stdin=False, placeholders=None, fresh_names=bindings.fresh_names)
             for nested_text in segment.nested_texts:
                 analyze_text(nested_text, local.derive(nesting=call.nesting + 1, segment=None))
-            for target in segment.write_targets:
+            for target in write_targets:
                 check_write_target(target, local)
-            command = analyze_words(segment.words, local)
+            command = analyze_words(words, local)
             commands.append(command)
             pipelines.setdefault((segment.stream, position), []).append((segment, command, local))
         is_subshell = pipeline_sizes[segment.pipeline] > 1 or is_background[index]
         command = [] if is_subshell else commands[0]
         state.advance(command, segment.terminator, call.is_cdpath_set, not segment.write_targets)
+        bindings.advance(segment, is_subshell)
     for members in pipelines.values():
         check_pipeline(members)
 
@@ -1857,7 +2040,7 @@ def evaluate(raw):
     is_cdpath_set = bool(os.environ.get("CDPATH")) or "CDPATH" in tool_input["command"]
     call = Call(
         working_dir, load_protected_dirs(), working_dir, 0, None, is_cdpath_set=is_cdpath_set,
-        budget=[MAX_SEGMENT_ANALYSES, MAX_PARSED_CHARACTERS], command_text=tool_input["command"],
+        budget=[MAX_SEGMENT_ANALYSES, MAX_PARSED_CHARACTERS], command_text=tool_input["command"].replace("\\\n", ""),
     )
     try:
         analyze_text(tool_input["command"], call)
