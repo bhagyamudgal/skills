@@ -526,6 +526,13 @@ BLOCKED_COMMANDS = [
     "S=/tmp/scratch; [ -s .env ] && \\. ./.env; rm -rf $S/home",
     "S=/tmp/scratch; case $E in prod) . ./prod.env;; esac; rm -rf $S/home",
     "S=/tmp/scratch; FOO=1 . ./env; rm -rf $S/home",
+    "S=/tmp/scratch; command -- . ./env; rm -rf $S/home",
+    "S=/tmp/scratch; printf -vS %s /home/user; rm -rf $S",
+    "S=/tmp/scratch; if test -d x; then export 'S'=/home/user; fi; rm -rf $S",
+    'F="/home/user/project"/../.zshrc.bak; echo x > ${F%.bak}',
+    'F="/tmp/a"/../../home/user/.zshrc.bak; cp x "${F%.bak}"',
+    'TMPDIR="/home/user/my work"; d=$(mktemp -d); rm -rf $d',
+    'export TMPDIR="/home/user/my work"; d=$(mktemp -d "$TMPDIR/x.XXXX"); rm -rf $d',
     "S=/tmp/scratch; function load { . ./.env; }; load; rm -rf $S/home",
     "S=/tmp/scratch; 2>/dev/null . ./.env; rm -rf $S/home",
     'S=/tmp/scratch; "source" ./env.sh; rm -rf $S/home',
@@ -817,6 +824,7 @@ ALLOWED_COMMANDS = [
     "S=/tmp/scratch; d=$(mktemp -d $S/snap.XXXX); rm -rf $d",
     "for f in /tmp/a.tar.gz; do echo x > ${f%%.*}.txt; echo x > ${f##*/}.txt; echo x > ${f#*/}.txt; done",
     'F=/tmp/a.md; echo x > ${F%".md"}.txt',
+    "export TMPDIR=/tmp/scratch; d=$(mktemp -d); rm -rf $d",
     "cat > /tmp/note.md <<EOF\nthe \\`$SD/references\\` path and \\` alone\nEOF",
 ]
 

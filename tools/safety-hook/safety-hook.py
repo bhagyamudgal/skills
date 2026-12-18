@@ -48,7 +48,7 @@ UNTRACKED_VARIABLES = {
 SOURCING_PROGRAMS = {".", "source", "eval"}
 REASSIGNING_PROGRAMS = {"unset", "read", "mapfile", "readarray", "let", "getopts", "local", "declare", "typeset", "readonly"}
 DECLARING_PROGRAMS = {"export", "local", "declare", "typeset", "readonly"}
-PROGRAM_PREFIXES = RESERVED_WORDS | {"builtin", "command", "time", "-p"}
+PROGRAM_PREFIXES = RESERVED_WORDS | {"builtin", "command", "time", "-p", "--"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 DB_CLIENTS = {
@@ -1785,7 +1785,12 @@ def changed_directory(command, cwd, is_cdpath_set):
     return None if target == "-" or is_cdpath_search else resolve_path(target, cwd)
 
 
-def names_changed_by_commands(segments):
+def is_written_verbatim(assignment, command_text):
+    name, _, value = assignment.partition("=")
+    return any(f"{name}={quote}{value}{quote}" in command_text for quote in ("", '"', "'"))
+
+
+def names_changed_by_commands(segments, command_text):
     changed = set()
     for segment in segments:
         body = segment.words[2:] if segment.words[:1] == ["function"] else segment.words
@@ -1795,9 +1800,12 @@ def names_changed_by_commands(segments):
         is_declaration = program is None or program in DECLARING_PROGRAMS
         if program in SOURCING_PROGRAMS or (is_declaration and any(word.startswith("IFS") for word in words)):
             return None
-        changed.update(word.partition("+=")[0] for word in words if ASSIGNMENT.match(word) and "+=" in word)
-        if program in REASSIGNING_PROGRAMS or (program == "printf" and arguments[:1] == ["-v"]):
-            changed.update(name for argument in arguments for name in NAME.findall(argument))
+        changed.update(
+            NAME.match(word).group() for word in words
+            if ASSIGNMENT.match(word) and ("+=" in word or not is_written_verbatim(word, command_text))
+        )
+        if program in REASSIGNING_PROGRAMS or (program == "printf" and "".join(arguments[:1]).startswith("-v")):
+            changed.update(name for argument in arguments for name in NAME.findall(re.sub("^-v", "", argument)))
     return frozenset(changed)
 
 
@@ -1813,8 +1821,9 @@ def settled_names(segments, call):
 
 
 class BindingState:
-    def __init__(self, settled):
+    def __init__(self, settled, is_temp_dir_inherited):
         self.settled_names = settled
+        self.is_temp_dir_inherited = is_temp_dir_inherited
         self.values = {}
         self.fresh_names = frozenset()
         self.chained = set()
@@ -1852,7 +1861,8 @@ class BindingState:
             return
         value = self.expand(raw)
         is_space_free = all(used == "TMPDIR" or used in self.values for used in VARIABLE_REFERENCE.findall(raw))
-        if FRESH_DIRECTORY.match(raw) and is_space_free:
+        is_temp_dir_known = self.is_temp_dir_inherited or "TMPDIR" in self.values
+        if FRESH_DIRECTORY.match(raw) and is_space_free and is_temp_dir_known:
             self.fresh_names |= {name}
         elif LITERAL_VALUE.match(value) and len(value) <= MAX_TRACKED_VALUE_LENGTH:
             self.values[name] = value
@@ -1980,8 +1990,8 @@ def analyze_text(text, call):
         is_background[index] = terminator == "&" or (terminator in AND_OR_JOINERS and is_background[index + 1])
     states = [DirectoryState((call.cwd,))]
     if not call.nesting:
-        call = call.derive(changed_names=names_changed_by_commands(segments))
-    bindings = BindingState(settled_names(segments, call))
+        call = call.derive(changed_names=names_changed_by_commands(segments, call.command_text))
+    bindings = BindingState(settled_names(segments, call), "TMPDIR=" not in call.command_text)
     pipelines = {}
     for index, segment in enumerate(segments):
         del states[segment.depth + 1:]
