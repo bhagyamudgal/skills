@@ -83,8 +83,8 @@ Loaded by the triage subagent at STEP 4 of `triage-prompt.md`. Main never reads 
                       LOC across untouched files) needing a tracking
                       ticket reference before this can be either FIXed
                       or DEFERred"
-      The user sees this at the end of the run
-      and makes the call by hand.
+      The user makes the call at the end of the run, unless the item is
+      auto-decidable and its `recommended` disposition settles it.
 
       **Delete-new-import-existing carve-out**: if the fix action is
       "delete the new duplicate + add an `import` to the existing
@@ -131,6 +131,22 @@ Anti-examples (these are NOT NEEDS-INPUT):
 
 Err toward FIX for mechanical low-risk changes you can verify. Err toward
 NEEDS-INPUT when the comment hinges on domain knowledge or runtime behavior.
+
+### Recommended disposition
+
+An auto-decidable NEEDS-INPUT item (the prompt's `## Auto-decidable items`)
+carries `recommended`, which the run applies without asking:
+
+- `fix`: the reviewer's suggestion is safe to apply as written. Never recommend
+  it for an item STEP 5.5 routed here, because that suggestion does more harm
+  than the finding or changes a widely shared symbol.
+- `defer`: the concern is plausible, but settling it needs a run, domain
+  knowledge, or a wider change than this PR.
+- `dismiss`: the code shows the concern does not hold, or the change is not
+  worth making.
+
+`recommended_reason` is one sentence that cites a file:line. For `defer` and
+`dismiss` it becomes the thread reply, so it follows the reply rules below.
 
 ### Presenting NEEDS-INPUT options to the user
 

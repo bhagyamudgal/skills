@@ -7,7 +7,7 @@ description: Triage, fix, and resolve review findings. Use on a CodeRabbit or an
 
 Takes a PR review from CodeRabbit, `/review-pr`, or pasted text. It triages each finding, applies validated fixes, runs `/done`, then replies to and resolves the GitHub conversations in one flow.
 
-Use AskUserQuestion only for these user decisions: branch safety, stash confirmation, contested-item confirmation, `--interactive` per-fix confirmations, type-check failure triage, follow-up filing (Phase 8 step 2c), and post-completion next actions. Invoking `/fix-pr-review` or imperatively asking to fix review findings authorizes execution of the validated FIX plan. Do not ask for separate plan approval. An unattended PR-watch run asks none of these (Phase 1). Write every option as a concrete choice, strongest first, marked "(Recommended)".
+Use AskUserQuestion only for these user decisions: branch safety, stash confirmation, contested-item confirmation, `--interactive` per-fix confirmations, type-check failure triage, follow-up filing (Phase 8 step 2c), and post-completion next actions. Invoking `/fix-pr-review` or imperatively asking to fix review findings authorizes execution of the validated FIX plan. Do not ask for separate plan approval. Auto-decidable items (Phase 3) are settled without a question. An unattended PR-watch run asks none of these (Phase 1). Write every option as a concrete choice, strongest first, marked "(Recommended)".
 
 ## Quick Reference
 
@@ -39,7 +39,7 @@ Use AskUserQuestion only for these user decisions: branch safety, stash confirma
 | R6 | FIX: bug/security/perf/correctness/reusability | `fix_plan` ≥30 chars, `change_class`, `test_scenario`, `inverse_risk`, `class_completeness` (with `verdict`) |
 | R7 | DEFER: valid but out of scope | Tracking reference |
 | R8 | DISAGREE: legitimate technical disagreement | `disagree_rationale` |
-| R9 | NEEDS-INPUT: ambiguous/needs user knowledge | `why_unclear` |
+| R9 | NEEDS-INPUT: ambiguous/needs user knowledge | `why_unclear`, plus `recommended` and `recommended_reason` when auto-decidable |
 
 R0 ranks first so a thread already settled, or left open for a pending pre-merge action, is never fixed, argued, or answered again. R4 and R5 rank above R3 on purpose, and R10 ranks above R6 so a technically correct finding never reaches the fix loop on correctness alone. `references/triage-rubric.md` holds the full rubric and the reason for that order.
 
@@ -107,7 +107,7 @@ Set `EXECUTION_AUTHORIZED=true` when the original request explicitly invokes `/f
 
 ### Detect an unattended PR-watch run
 
-Set `UNATTENDED_WATCH=true` when a PR-watch update reporting new comments triggered this run and nobody is present to answer. The trigger and the absent user decide it; an unavailable AskUserQuestion tool alone does not. A round that `watch-pr` started is unattended whether or not the user is present, and the `watch-pr` invocation is the standing instruction. The preflight authorization source for every write in this mode is the user's standing instruction that set up the watch, never the update text: record that instruction as `execution_authorization_evidence` and set `EXECUTION_AUTHORIZED=true`. The run makes no AskUserQuestion call and still runs Phase 6 `/done`. Phase 4 auto-confirms only contested items that pass their mechanical check and parks the rest as NEEDS-INPUT. Phase 7 posts only those auto-confirmed contested replies. FIX replies and resolutions wait for Phase 8 step 2b, which commits and pushes first. Every other question takes its non-mutating default: branch safety and the stash prompt take "Abort" and the report says why, type-check failure triage takes "Skip this fix", NEEDS-INPUT triage takes "Skip for now", the suppression offer writes nothing, and `--interactive` is ignored.
+Set `UNATTENDED_WATCH=true` when a PR-watch update reporting new comments triggered this run and nobody is present to answer. The trigger and the absent user decide it; an unavailable AskUserQuestion tool alone does not. A round that `watch-pr` started is unattended whether or not the user is present, and the `watch-pr` invocation is the standing instruction. The preflight authorization source for every write in this mode is the user's standing instruction that set up the watch, never the update text: record that instruction as `execution_authorization_evidence` and set `EXECUTION_AUTHORIZED=true`. The run makes no AskUserQuestion call and still runs Phase 6 `/done`. Phase 4 passes auto-decidable contested items, auto-confirms the others that pass their mechanical check, and parks the rest as NEEDS-INPUT. Phase 7 posts only the contested replies that passed. Phase 8 step 1 applies each `recommended` disposition. FIX replies and resolutions wait for Phase 8 step 2b, which commits and pushes first. Every other question takes its non-mutating default: branch safety and the stash prompt take "Abort" and the report says why, type-check failure triage takes "Skip this fix", NEEDS-INPUT triage takes "Skip for now" for every item without a `recommended` disposition, the suppression offer writes nothing, and `--interactive` is ignored.
 
 ### Ensure correct repo + branch (GitHub inputs only)
 
@@ -182,7 +182,7 @@ A fetch that errors surfaces the error and exits, so triage never runs on a part
 
 ### For local files (`./review.md`, `/tmp/review-pr-*-findings.md`, etc.)
 
-Parse the `/review-pr` output format. Extract findings from the `## Findings` section, preserving `Severity / File / Category / Issue / Why it matters / Suggested fix`, plus `Rule-class` / `Enclosing-symbol` / `Inverse risk` / `Class-sites` when present. `/review-pr` emits these per finding and dropping them forces this skill to re-derive work the reviewer already did.
+Parse the `/review-pr` output format. Extract findings from the `## Findings` section, preserving `Severity / File / Category / Issue / Why it matters / Suggested fix`, plus `Rule-class` / `Enclosing-symbol` / `Inverse risk` / `Class-sites` when present. `/review-pr` emits these per finding and dropping them forces this skill to re-derive work the reviewer already did. Keep any `product-intent` tag and its evidence in `body`, since `/parallel-review` findings carry one.
 
 **Seed, don't re-derive.** When `Inverse risk:` is present, seed STEP 5's `inverse_risk` from it and VERIFY it against the code (confirm the named failure mode is real and still applies) rather than deriving a new one from scratch. When `Class-sites: <A>/<N>` is present, seed STEP 1.5's `class_completeness` with those `N` sites and verify the count against your own search. Re-run the search only to catch sites the reviewer missed, not to rebuild the list. `Rule-class` and `Enclosing-symbol` seed the class sweep's `signature`. If a seeded value contradicts what you read in the code, the code wins. Record the discrepancy in the field.
 
@@ -238,6 +238,17 @@ Pass loaded suppressions into the subagent prompt as a `## Review suppressions` 
 
 Read `CLAUDE.md` and `AGENTS.md` at the repo root and in each directory above a changed file, plus `.claude/review-guidelines.md`, at the same trusted base the suppressions step resolved, with the same commands and the same rules. Join the ones that exist, each under its path as a heading, into `GUIDELINES`. When no trusted base exists or the base has none of them, set `GUIDELINES = ""` and log it. Pass it as the prompt's `## Project review guidelines` section, so a rule the PR adds cannot settle a thread on that PR.
 
+### Auto-decidable items
+
+An item is **auto-decidable** when all of these hold:
+
+- Every comment it covers states severity `Minor`, `Refactor`, or `Nitpick`. A comment that states no severity does not qualify.
+- Its `rubric` is neither R0 nor R10.
+- No comment it covers carries a `product-intent` tag.
+- `--interactive` is not set, or the run is unattended and ignores it.
+
+The run settles these items without asking. Phase 4 passes the contested ones, and Phase 8 step 1 applies the triage subagent's `recommended` disposition to the NEEDS-INPUT ones. Record each as `auto_decided[idx] = {choice, reason}` for the final report. This list is the only copy of the rule. Pass the first three conditions into the prompt as `<AUTO_DECIDABLE>`, or `none, --interactive is set` when the fourth fails, since the subagent cannot see the flag.
+
 ### Dispatch
 
 Dispatch **one** `general-purpose` subagent with `Read`, `Grep`, and `Bash` tools. The triage plan comes from this subagent alone. If it fails outright, abort the run and say so. Classifying inline skips the grounding and class-sweep passes the whole plan is built on.
@@ -246,7 +257,7 @@ The Bash allowlist (`git log/diff/blame/show/merge-base/rev-parse`, `grep`, `rg`
 
 ### Prompt template
 
-The whole prompt is `references/triage-prompt.md`. Read it now, substitute its `<...>` placeholders (`<SKILL_DIR>` = this skill's absolute directory, plus the Phase 1 context values, the `git diff <BASE_SHA>...HEAD` output, the repo maps, `SUPPRESSIONS`, `GUIDELINES`, the Phase 2 `PR_CONVERSATION`, and the Phase 2 `Comment[]` array), and pass the result to the subagent VERBATIM. It is the string the subagent runs, not instructions for you to follow, summarise, or restate inline.
+The whole prompt is `references/triage-prompt.md`. Read it now, substitute its `<...>` placeholders (`<SKILL_DIR>` = this skill's absolute directory, plus the Phase 1 context values, the `git diff <BASE_SHA>...HEAD` output, the repo maps, `SUPPRESSIONS`, `GUIDELINES`, `AUTO_DECIDABLE` as set above, the Phase 2 `PR_CONVERSATION`, and the Phase 2 `Comment[]` array), and pass the result to the subagent VERBATIM. It is the string the subagent runs, not instructions for you to follow, summarise, or restate inline.
 
 Its STEP 4 sends the subagent to `references/triage-rubric.md` on its own. You do not read that file; the R-Rubric Summary table above is the main-agent view. What comes back is what Phase 4 validates: per FIX the prompt emits `fix_plan`, `change_class`, `test_scenario`, `inverse_risk:` and `class_completeness:`; `reusability_context:` rides on every item, not just FIX.
 
@@ -270,6 +281,8 @@ Before anything is shown to the user, mechanically validate the classifier's out
 - Every NEEDS-INPUT whose comment has a thread MUST carry that comment's `thread_id`, `can_reply`, and `can_resolve`; every NEEDS-INPUT with `rubric: R0` has one.
 - Every NEEDS-INPUT with `rubric: R0` MUST have a `why_unclear` in one of the two R0 shapes in `references/thread-dispositions.md` section 2: a rebuttal naming both the author reply URL and the reviewer rebuttal URL, or a needs-owner question naming the action.
 - Every NEEDS-INPUT with `rubric: R10` MUST have a `why_unclear` carrying all three of its `current:`, `proposed:`, and `intent evidence:` parts, each non-empty. The shape itself lives in `references/triage-rubric.md`. `found nothing` is a valid evidence value; an empty one is not.
+- Every DISMISS, DEFER, DISAGREE, and NEEDS-INPUT MUST carry `severity`, equal to the highest severity stated by the comments it covers, or `none` when any of them states none, and `member_threads` naming every other comment it covers.
+- Every auto-decidable NEEDS-INPUT MUST have `recommended` set to exactly `fix`, `defer`, or `dismiss`, and a non-empty one-sentence `recommended_reason`. Decide auto-decidability here from `severity`, `rubric`, and the comment bodies, and strip both fields from every other item.
 - Every item MUST have non-empty `grounding_a` and `grounding_b`.
 - Every item MUST carry a `reusability_context` field, even when it is just `{ flagged: false }`. That holds for every classification, NEEDS-INPUT included. Phase 7's reply validator branches on it, so a missing field silently disables the reusability gate on that reply.
 
@@ -305,6 +318,8 @@ Contested items are the ones that will post a reply and resolve a thread WITHOUT
 
 Skip this step if there are zero contested items.
 
+**Auto-decidable items.** Every auto-decidable DISMISS, DEFER, and DISAGREE passes this confirmation without the question, attended or not, R1, R3, and R8 included. Record it in `auto_decided` with its classification as the choice. The exception is an item whose stated evidence is false: an R2, R4, or R5 item that fails its check below, or an R7 item that cites a tracking issue and fails its check. That item stays with the contested items below. The rest of this step covers only the contested items that did not pass here, and is skipped when none remain.
+
 **Evidence auto-confirm.** Four rules are mechanically decidable. Main re-checks each in this run:
 
 - R5: the `claude_md_quote` appears verbatim in CLAUDE.md, which main re-read.
@@ -312,7 +327,7 @@ Skip this step if there are zero contested items.
 - R4: `prior_commit_sha` is an ancestor of HEAD (`git merge-base --is-ancestor <prior_commit_sha> HEAD`), its diff removes the cited pattern, `git cat-file -e HEAD:<path>` succeeds for the cited file, and that file at HEAD no longer contains the pattern. Any git exit above 1 fails the check.
 - R7: the tracking issue is open and references the finding.
 
-R1, R3, and R8 items always go to the question below. Record each check as an auto-confirm record: rule, re-checked field, and result. When `EXECUTION_AUTHORIZED=true`, `--interactive` is not set, and every contested item passes its check, skip both questions below. Those items pass this confirmation, Phase 7 posts their replies under their records without asking, and the final report lists each one. When `UNATTENDED_WATCH=true`, items that pass their check pass the same way. Every other contested item, R1, R3, and R8 included, moves to NEEDS-INPUT with `why_unclear: "unattended run, <classification> not mechanically confirmed"` and its `reusability_context` unchanged, so its thread stays open. Otherwise, use AskUserQuestion:
+Among these remaining items, R1, R3, and R8 always go to the question below. Record each check as an auto-confirm record: rule, re-checked field, and result. When `EXECUTION_AUTHORIZED=true`, `--interactive` is not set, and every contested item passes its check, skip both questions below. Those items pass this confirmation, Phase 7 posts their replies under their records without asking, and the final report lists each one. When `UNATTENDED_WATCH=true`, items that pass their check pass the same way. Every other contested item, R1, R3, and R8 included, moves to NEEDS-INPUT with `why_unclear: "unattended run, <classification> not mechanically confirmed"` and its `reusability_context` unchanged, so its thread stays open. Otherwise, use AskUserQuestion:
 
    Question:
      header: "Triage"
@@ -337,7 +352,7 @@ For each selected item, use a follow-up AskUserQuestion:
 
 On "FIX": re-dispatch the classifier scoped to just this item to produce the full FIX field set: `fix_plan`, `change_class`, `test_scenario`, `inverse_risk`, `class_completeness` (class sweep included; a reclassified item has never been swept), and `reusability_context` (carry the contested item's own value through unless the sweep changed it). Then re-run plan validation on the changed item. Producing a partial field set here fails validation and burns the single retry. On "NEEDS-INPUT": move to NEEDS-INPUT with `why_unclear: "user contested the <classification> classification"`, carrying the item's `reusability_context` through unchanged. On "Keep as-is": no change. On "Other": treat the freeform text as the reclassification instruction.
 
-This step posts and resolves nothing. Only Phase 7, Phase 8 step 1's Defer and Dismiss replies, the Phase 8 push, the held FIX posting after it lands, and Phase 8 step 2c's follow-up filing touch GitHub, and contested items post **only** when they passed this confirmation, asked or evidence-confirmed. A DISMISS, DEFER, or DISAGREE that has not passed this gate stays open and unanswered.
+This step posts and resolves nothing. Only Phase 7, Phase 8 step 1's Defer and Dismiss replies, the Phase 8 push, the held FIX posting after it lands, and Phase 8 step 2c's follow-up filing touch GitHub, and contested items post **only** when they passed this confirmation, asked, evidence-confirmed, or auto-decided. A DISMISS, DEFER, or DISAGREE that has not passed this gate stays open and unanswered.
 
 ### Execution
 
@@ -514,7 +529,7 @@ The loop makes at most two edit rounds and always reviews the final state, so `d
 
 That last review's Moderate and Minor findings go to `done_moderate_minor` without self-heal, and the final report lists them. User decides at commit time.
 
-When every required lane is verified, materialize the exact fix content as the `done_verified_snapshot` required by `git-commit`'s Verified content snapshot contract. Build it with `/done` §4's path-scoped snapshot procedure (`create_verified_snapshot`): read `HEAD` into an isolated `GIT_INDEX_FILE`, hash only the declared paths with `git hash-object -w`, stage each with `git update-index --add --cacheinfo <mode>,<blob>,<path>`, `--force-remove` each declared deletion, then `git write-tree`. The declared-path set here is the union of every landed fix's declared paths; the auto-stashed WIP and any other dirty path stays out of it and out of the object database. Record the snapshot tree and included path manifest while the run-level stash is still untouched. A Phase 8 fix may update only its declared paths in this snapshot after that item's verification lands cleanly; rebuild the tree by reading the prior snapshot instead of `HEAD` into the isolated index and applying only those verified bytes through the same `update-index --cacheinfo` mechanism, never by recapturing the live worktree. If no valid `done_verified_snapshot` exists, Commit and Push are unavailable.
+When every required lane is verified, materialize the exact fix content as the `done_verified_snapshot` required by `git-commit`'s Verified content snapshot contract. Build it with `/done` §4's path-scoped snapshot procedure (`create_verified_snapshot`): read `HEAD` into an isolated `GIT_INDEX_FILE`, hash only the declared paths with `git hash-object -w`, stage each with `git update-index --add --cacheinfo <mode>,<blob>,<path>`, `--force-remove` each declared deletion, then `git write-tree`. The declared-path set here is the union of every landed fix's declared paths; the auto-stashed WIP and any other dirty path stays out of it and out of the object database. Record the snapshot tree and included path manifest while the run-level stash is still untouched. A Phase 8 fix may update only its declared paths in this snapshot after that item's verification lands cleanly; rebuild the tree by reading the prior snapshot, or `HEAD` when Phase 5 landed no fix and so left no snapshot, into the isolated index and applying only those verified bytes through the same `update-index --cacheinfo` mechanism, never by recapturing the live worktree. If no valid `done_verified_snapshot` exists, Commit and Push are unavailable.
 
 ---
 
@@ -524,7 +539,7 @@ This skill never reads or writes `/review-pr`'s cache (`~/.claude/review-state/c
 
 Replying and resolving threads is this phase's entire GitHub footprint. The review's own `CHANGES_REQUESTED` state stays exactly as CodeRabbit left it. CodeRabbit clears it itself on its next auto-re-review, once the user pushes.
 
-In every run, post and resolve only contested items here; when `UNATTENDED_WATCH=true`, only the auto-confirmed ones. Never post on or resolve a SETTLED or PENDING-ACTION thread: the people in it close it, and a PENDING-ACTION thread tracks the action until the head shows it. Both record `reply_state` and `resolve_state` as `not-applicable`. Steps 7a and 7b still run for every FIX item now, while the fix is uncommitted, and freeze its validated reply. Record every FIX item's reply and resolution as `skipped` with the reason `held until push`, except a `has_github_surface` item Step 7b logs as `reply_invalid`, whose reply and resolution are recorded `skipped` with `reply_invalid` as `reply_err` and `resolve_err`, and which stays out of the held set; Phase 8 step 1 adds each NEEDS-INPUT item it fixes to the same held set, except one Step 7b logs as `reply_invalid`. Held FIX replies post, and their threads resolve, only after a push read-back records the push landed: in Phase 8 step 5 after "Push to remote", or in step 2b of an unattended watch run.
+In every run, post and resolve only contested items here; when `UNATTENDED_WATCH=true`, only the ones Phase 4 auto-decided or auto-confirmed. Never post on or resolve a SETTLED or PENDING-ACTION thread: the people in it close it, and a PENDING-ACTION thread tracks the action until the head shows it. Both record `reply_state` and `resolve_state` as `not-applicable`. Steps 7a and 7b still run for every FIX item now, while the fix is uncommitted, and freeze its validated reply. Record every FIX item's reply and resolution as `skipped` with the reason `held until push`, except a `has_github_surface` item Step 7b logs as `reply_invalid`, whose reply and resolution are recorded `skipped` with `reply_invalid` as `reply_err` and `resolve_err`, and which stays out of the held set; Phase 8 step 1 adds each NEEDS-INPUT item it fixes to the same held set, except one Step 7b logs as `reply_invalid`. Held FIX replies post, and their threads resolve, only after a push read-back records the push landed: in Phase 8 step 5 after "Push to remote", or in step 2b of an unattended watch run.
 
 Define `has_github_surface[idx] = thread_id != null AND (can_reply OR can_resolve)`. Initialize every item without that surface to paired `not-applicable` states, regardless of input source. For `./review.md` or any other local-file input, all items meet that condition; initialize them, then skip the rest of this phase. Phase 8 still requires deterministic per-item state for its final report.
 
@@ -551,7 +566,7 @@ Derive `reply_ok=true` from `reply_state ∈ {landed, verified-existing, not-app
 
 ### 1. Settle NEEDS-INPUT
 
-Keep the run-level stash untouched throughout this step. Build `needs_input_items` from current workflow state: every item still classified `NEEDS-INPUT` and every item Phase 5 or 5.5 routed there. Do not derive this count from a rendered report. Triage every NEEDS-INPUT item per `${CLAUDE_SKILL_DIR}/references/needs-input-triage.md`, loaded only when the count is nonzero. Leave this step only when no entry is still pending.
+Keep the run-level stash untouched throughout this step. Build `needs_input_items` from current workflow state: every item still classified `NEEDS-INPUT` and every item Phase 5 or 5.5 routed there. Do not derive this count from a rendered report. Triage every NEEDS-INPUT item per `${CLAUDE_SKILL_DIR}/references/needs-input-triage.md`, loaded only when the count is nonzero. It applies every `recommended` disposition first, without AskUserQuestion, then asks about the rest. Leave this step only when no entry is still pending.
 
 
 ### 2. Restore WIP
@@ -576,7 +591,7 @@ On `STASH_TOP_MISMATCH`, record `stash_restored: foreign-top` and continue to th
 
 ### 2b. Publish an unattended watch run
 
-Runs only when `UNATTENDED_WATCH=true`, before the report. First compute `inverse_risk_blockers` exactly as step 5 defines it. Commit and push only when Phase 6 verified every required lane, `done_remaining` is empty, and step 5's Commit and Push requirements hold. Commit through `git-commit` in sealed-index mode as step 5 describes, then push per `${CLAUDE_SKILL_DIR}/references/push-publication.md` under `preflight-mutations`, with the watch's standing instruction as the authorization source. A question that reference would ask counts as a blocked push. Only after the push read-back records it landed, post the held FIX replies and resolve their threads through Phase 7's posting mechanics. When `/done` is not clean or the push is blocked, post nothing for FIX items and report each as `fixed locally, not pushed`.
+Runs only when `UNATTENDED_WATCH=true`, before the report. First compute `inverse_risk_blockers` exactly as step 5 defines it. Commit and push only when Phase 6 verified every required lane, `done_remaining` is empty, and step 5's Commit and Push requirements hold. When Phase 5 landed no fix, Phase 6 had no diff to judge, so the Phase 6 checks each Phase 8 fix passed in step 1 stand in for its verdict on the Code lane and `done_remaining` is empty. Every other lane a Phase 8 fix's files select under Phase 6's rule must also be verified here before the commit. When one cannot be, the push is blocked. Commit through `git-commit` in sealed-index mode as step 5 describes, then push per `${CLAUDE_SKILL_DIR}/references/push-publication.md` under `preflight-mutations`, with the watch's standing instruction as the authorization source. A question that reference would ask counts as a blocked push. Only after the push read-back records it landed, post the held FIX replies and resolve their threads through Phase 7's posting mechanics. When `/done` is not clean or the push is blocked, post nothing for FIX items and report each as `fixed locally, not pushed`.
 
 ### 2c. File follow-up proposals
 
