@@ -1,6 +1,6 @@
 ---
 name: fix-ts-errors
-description: Fix TypeScript errors and loop the type-check until green. Use when the user says "ts errors" or "fix types", when a change "still isn't working" in a TS context, after editing any TypeScript file, and when another skill needs the type-check loop (/done, /parallel-review, /fix-pr-review).
+description: Fix TypeScript errors and loop the type-check until green. Use when the user says "ts errors" or "fix types", when a change "still isn't working" in a TS context, and when another skill needs the type-check loop (/done, /parallel-review, /fix-pr-review).
 ---
 
 # Fix TypeScript errors
@@ -17,7 +17,7 @@ I fix the types at their source and loop the workspace check until it exits 0. I
 
 ### Step 2: Go red
 
-I run the workspace type-check, `pnpm type-check` or `turbo type-check`, or `bunx tsc --noEmit` for a plain TS project. That output is the loop ground truth.
+I run the workspace type-check, `pnpm type-check` or `turbo type-check`, or `bunx tsc --noEmit` for a plain TS project. That output is the loop ground truth. When this check already ran on the current content, I use its recorded output instead.
 
 I use IDE diagnostics, the LSP tool or `mcp__ide__getDiagnostics`, only to localize an error the check already reported. IDE diagnostics are per-file and unreliable across workspace package boundaries, so they narrow. They never decide.
 
@@ -46,7 +46,7 @@ git ls-files --others --exclude-standard -- '*.ts' '*.tsx' | tr '\n' '\0' | xarg
 
 The `[!]` groups match a postfix assertion: a value character, closing quote, bracket, or paren before the bang and no equals after it, so `value!`, `value!.x`, `value![0]`, `value!()`, `"value"!`, and backtick-quoted receivers all hit while `!=`, `!==`, and prefix negation like `!ready` stay out. The trailing `sed` neutralizes only the `as const` idiom into a marker instead of dropping whole lines, so co-occurring hatches on the same line survive. A line whose only match is the `__AS_CONST__` marker needs no action.
 
-I skip import aliases like `import { x as y }`. For every remaining hit I attempt removal with proper typing, meaning inference, narrowing, type guards, generics, or schema-derived types with `z.infer`. I re-run the check after each removal, and when errors appear I go back to Step 3. A hatch survives only with a one-line comment citing the upstream issue as a URL or `#N`. When no upstream issue exists, the comment cites a permalink URL to the line in the library's type definition that causes the gap. A `// @ts-expect-error`, bare or with a `-- <reason>` description, in a test file (`*.test.*`, `*.spec.*`, `*.test-d.ts`) whose enclosing test's name states that the compiler rejects that line, or that sits at the top level of a `*.test-d.ts` file, is a type test, not a hatch. The directive is code, not a comment, and stays with no added comment.
+I skip import aliases like `import { x as y }`. For every remaining hit I attempt removal with proper typing, meaning inference, narrowing, type guards, generics, or schema-derived types with `z.infer`. I make every removal in one batch, then re-run the check once, and when errors appear I go back to Step 3. A hatch survives only with a one-line comment citing the upstream issue as a URL or `#N`. When no upstream issue exists, the comment cites a permalink URL to the line in the library's type definition that causes the gap. A `// @ts-expect-error`, bare or with a `-- <reason>` description, in a test file (`*.test.*`, `*.spec.*`, `*.test-d.ts`) whose enclosing test's name states that the compiler rejects that line, or that sits at the top level of a `*.test-d.ts` file, is a type test, not a hatch. The directive is code, not a comment, and stays with no added comment.
 
 ### Step 6: Report
 

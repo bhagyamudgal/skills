@@ -35,6 +35,6 @@ Every proposed edit names what turns simpler and why observable behavior stays e
 
 I apply only cleanups whose equivalence the code and existing tests support. When a cleanup changes behavior, requirements, public output, persistence, authorization, or failure semantics, I return it as a separate proposal instead of applying it.
 
-I re-run the checks my cleanup invalidated and compare the final diff with the originating request. When the cleanup changes content a completed review covered, I invalidate and rerun only that coverage through `converge-reviews`. A stale convergence result cannot verify the simplified diff. I report the edits I made, or `No simplification needed`, plus the exact verification results.
+After all cleanups I run one type-check and the test files that cover the files the cleanup touched, or nothing when I edited nothing. Then I compare the final diff with the originating request. When the cleanup changes content a completed review covered, I invalidate and rerun only that coverage through `converge-reviews`. A stale convergence result cannot verify the simplified diff. I report the edits I made, or `No simplification needed`, plus the exact verification results.
 
 I call the diff done when it runs no broader than the request, every retained line has a task reason, and applicable checks still pass.

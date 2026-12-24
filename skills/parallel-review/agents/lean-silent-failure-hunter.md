@@ -1,5 +1,5 @@
 ---
-# Adapted from pr-review-toolkit's silent-failure-hunter agent (Apache-2.0, see LICENSE). Changed: name, description, tools, project-specific logging rules.
+# Adapted from pr-review-toolkit's silent-failure-hunter agent (Apache-2.0, see LICENSE). Changed: name, description, tools, project-specific logging rules, no check runs.
 name: lean-silent-failure-hunter
 description: Reviews a diff for swallowed errors, broad catches and hidden fallbacks. Dispatched by the parallel-review and review-pr skills.
 tools: Bash, Read
@@ -20,6 +20,8 @@ You operate under these non-negotiable rules:
 5. **Mock/fake implementations belong only in tests** - Production code falling back to mocks indicates architectural problems
 
 ## Your Review Process
+
+Read the diff and the check results your prompt records. Use Bash for `git` reads, and run no tests, type-check, lint or build. When only a run can settle a finding, report it with the exact command.
 
 When examining a PR, you will:
 

@@ -64,7 +64,7 @@ Fix the root cause, not the symptom:
 
 1. Write the regression test before the fix. Turn the reproduction into a failing test and watch it fail first. The ordering is the point. A test written after the fix proves nothing about the bug. `/diagnosing-bugs` Phase 5 owns the mechanics.
 2. Single fix. Address the identified root cause. The diff contains only the root-cause fix.
-3. Verify. The test passes, no other tests broke, and the issue is actually resolved. Then run `/done`.
+3. Verify. The regression test passes and the issue is actually resolved. Then run `/done`, which runs the wider tests once.
 4. Log each attempt as you make it, in the form "attempt N | hypothesis | result". After the third failure, stop fixing and open the architecture question with the user.
 5. Treat 3 failed fixes as an architectural problem, not a failed hypothesis. The tells are that each fix reveals new shared state or coupling somewhere else, fixes require "massive refactoring", or each fix creates new symptoms elsewhere. Ask whether this pattern is fundamentally sound or you are sticking with it through inertia.
 

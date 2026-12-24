@@ -113,7 +113,7 @@ ln -s ~/.claude/skills/parallel-review/agents/{lean-code-reviewer,lean-silent-fa
 readlink ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md && cat ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md > /dev/null
 ```
 
-The last command prints two link targets, and fails when a link or its target is missing. Check that both targets are in `~/.claude/skills/parallel-review/agents/`. The commands leave an agent file or link you already have under the same name alone. A file makes the last command fail, and a link prints its own target. Move it aside and run the commands again. Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description, the tool list and the logging rules, which now come from the reviewed project.
+The last command prints two link targets, and fails when a link or its target is missing. Check that both targets are in `~/.claude/skills/parallel-review/agents/`. The commands leave an agent file or link you already have under the same name alone. A file makes the last command fail, and a link prints its own target. Move it aside and run the commands again. Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description, the tool list, the rule against running checks, and the logging rules, which now come from the reviewed project.
 
 ## Bundled tooling (not slash commands)
 
