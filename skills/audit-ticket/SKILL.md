@@ -54,7 +54,7 @@ When the ticket fetch fails, I stop and retry it, because the ticket may have im
 
 The block prints only GitHub images. I read the ticket text for every other image it shows, in any form: inline Markdown, a reference such as `![mock][ui]` with its definition elsewhere, an `<img>` tag across several lines, or a bare link to a screenshot or mockup. I judge each one by where its link points, not by its alt text, and I never download it. The report lists each as `image not downloaded, not a GitHub attachment: <url>`.
 
-`-f` is load-bearing. Without it a 404 exits 0 and writes the error body into the `.png`, and I Read a non-image believing it is the spec. I Read only the files the block prints a path for.
+`-f` is load-bearing. Without it a 404 exits 0 and writes the error body into the `.png`, and I Read a non-image believing it is the spec. I Read only the files the block prints a path for. I skip a file whose address appears in the ticket only as alt text or inside another site's link.
 
 Screenshots and mockups often ARE the spec. A UI mock in the body can carry requirements no text mentions. I fold what the images show into the requirement list below. When the block prints an image as unavailable, I note that line in the report instead of pretending it did not exist.
 
