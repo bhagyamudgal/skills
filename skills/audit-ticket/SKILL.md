@@ -52,7 +52,7 @@ printf '%s\n' "$ticket" | grep -oE "$github_image" | awk '!seen[$0]++ { print ++
 
 When the ticket fetch fails, I stop and retry it, because the ticket may have images I have not seen.
 
-The block prints only GitHub images. I read the ticket text for every other image it shows, in any form: inline Markdown, a reference such as `![mock][ui]` with its definition elsewhere, or an `<img>` tag across several lines. I judge each one by where its link points, not by its alt text, and I never download it. The report lists each as `image not downloaded, not a GitHub attachment: <url>`.
+The block prints only GitHub images. I read the ticket text for every other image it shows, in any form: inline Markdown, a reference such as `![mock][ui]` with its definition elsewhere, an `<img>` tag across several lines, or a bare link to a screenshot or mockup. I judge each one by where its link points, not by its alt text, and I never download it. The report lists each as `image not downloaded, not a GitHub attachment: <url>`.
 
 `-f` is load-bearing. Without it a 404 exits 0 and writes the error body into the `.png`, and I Read a non-image believing it is the spec. I Read only the files the block prints a path for.
 
