@@ -35,20 +35,28 @@ I fetch ALL comments, not just the body. Later comments routinely amend, narrow,
 
 ### Download attached images
 
-I extract attachment URLs from the body AND every comment.
-
-- `https://github.com/user-attachments/assets/<id>`
-- `https://user-images.githubusercontent.com/...`
-
-For each, I download with auth, since private-repo attachments 404 without it, then Read the file.
+I extract attachment URLs from the body AND every comment with this block, and never paste a URL from the ticket into a command. Anyone who can comment can write a URL, so the block accepts only GitHub's own image addresses and sends my GitHub token to `github.com` alone. Private-repo attachments 404 without the token. `githubusercontent.com` images are public and get no token. I add `--repo <owner>/<repo>` when the issue lives in another repo.
 
 ```bash
-curl -fsSL -H "Authorization: token $(gh auth token)" -o /tmp/audit-ticket-<n>-img<i>.png "<url>"
+github_image='https://github\.com/(user-attachments/assets|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/assets/[0-9]+)/[0-9a-fA-F-]+|https://(user-images|cloud)\.githubusercontent\.com/[A-Za-z0-9._/-]+'
+ticket=$(gh issue view <n> --json body,comments --jq '.body, .comments[].body') || { echo "ticket fetch failed, images unknown"; exit 1; }
+printf '%s\n' "$ticket" | grep -oE "$github_image" | awk '!seen[$0]++ { print ++count, $0 }' \
+  | while read -r index url; do
+      file="/tmp/audit-ticket-<n>-img$index.png"
+      case "$url" in
+        https://github.com/*) curl -fsSL -H "Authorization: token $(gh auth token)" -o "$file" "$url" ;;
+        *) curl -fsSL -o "$file" "$url" ;;
+      esac && echo "image $index: $file $url" || echo "image $index unavailable: $url"
+    done
 ```
 
-`-f` is load-bearing. Without it a 404 exits 0 and writes the error body into the `.png`, and I Read a non-image believing it is the spec. I check the exit code before the Read.
+When the ticket fetch fails, I stop and retry it, because the ticket may have images I have not seen.
 
-Screenshots and mockups often ARE the spec. A UI mock in the body can carry requirements no text mentions. I fold what the images show into the requirement list below. When the download exits non-zero, I note `image <i> unavailable` in the report instead of pretending it did not exist.
+The block prints only GitHub images. I read the ticket text for every other image it shows, in any form: inline Markdown, a reference such as `![mock][ui]` with its definition elsewhere, an `<img>` tag across several lines, or a bare link to a screenshot or mockup. I judge each one by where its link points, not by its alt text, and I never download it. The report lists each as `image not downloaded, not a GitHub attachment: <url>`.
+
+`-f` is load-bearing. Without it a 404 exits 0 and writes the error body into the `.png`, and I Read a non-image believing it is the spec. I Read only the files the block prints a path for. I skip a file whose address appears in the ticket only as alt text or inside another site's link.
+
+Screenshots and mockups often ARE the spec. A UI mock in the body can carry requirements no text mentions. I fold what the images show into the requirement list below. When the block prints an image as unavailable, I note that line in the report instead of pretending it did not exist.
 
 ### Extract the requirement list
 
