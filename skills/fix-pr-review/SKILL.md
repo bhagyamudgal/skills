@@ -566,7 +566,7 @@ Derive `reply_ok=true` from `reply_state ∈ {landed, verified-existing, not-app
 
 ### 1. Settle NEEDS-INPUT
 
-Keep the run-level stash untouched throughout this step. Build `needs_input_items` from current workflow state: every item still classified `NEEDS-INPUT` and every item Phase 5 or 5.5 routed there. Do not derive this count from a rendered report. Triage every NEEDS-INPUT item per `${CLAUDE_SKILL_DIR}/references/needs-input-triage.md`, loaded only when the count is nonzero. It applies every `recommended` disposition first, without AskUserQuestion, then asks about the rest. Leave this step only when no entry is still pending.
+Keep the run-level stash untouched throughout this step. Build `needs_input_items` from current workflow state: every item still classified `NEEDS-INPUT` and every item Phase 5 or 5.5 routed there. Do not derive this count from a rendered report. Triage every NEEDS-INPUT item per `${CLAUDE_SKILL_DIR}/references/needs-input-triage.md`, loaded only when the count is nonzero. It applies every `recommended` disposition first, without AskUserQuestion, then asks about the rest. Leave this step only when no entry is still pending. A type-check or test pass recorded before a later fix edited code is stale, so rerun it on the final content before step 2. A failure invalidates `done_verified_snapshot`, and the report names the failing command.
 
 
 ### 2. Restore WIP
