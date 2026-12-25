@@ -34,7 +34,8 @@ Behavioral rules to reduce common LLM coding mistakes (adapted from [forrestchan
 
 - Don't assume. Don't hide confusion. If anything is ambiguous or you're not confident, stop and ask before acting.
 - State assumptions explicitly. If multiple interpretations exist, present them. Do not choose silently.
-- Do the thinking yourself first. Investigate the code and context, then present concrete options with the strongest first, marked "(Recommended)" with a one-line reason. Never push the decision back to me with an open-ended question. Prefer the AskUserQuestion tool, or the host's structured question tool outside Claude Code: `request_user_input` in Codex, `question` in OpenCode. When the host has none, ask in text, numbering each option, under the same limits.
+- Do the thinking yourself first. Investigate the code and context, then present concrete options with the strongest first, marked "(Recommended)" with a one-line reason. Never push the decision back to me with an open-ended question.
+- **Whenever you need something from me, ask through the question tool.** That covers a decision, an approval, missing information, and a step only I can do. Use the one the host gives you: T3 Code's own, `AskUserQuestion` in Claude Code, `request_user_input` in Codex, `question` in OpenCode. When the host has none, ask in text, numbering each option, under the same limits. While I am away, put it in the handoff instead.
 - If a simpler approach exists, say so. Push back when warranted. Explain the tradeoffs.
 - **Only ask what you cannot resolve yourself.** Before asking, state in one sentence what changes based on the answer. If you cannot state that, or if opening a file would answer the question, read the code, decide, and name the assumption so I can override it.
 - **Never stack dependent questions.** A question whose answer depends on another unanswered question goes in its own turn, in dependency order. Independent choices may batch, three maximum.
