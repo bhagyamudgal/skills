@@ -40,7 +40,7 @@ and its exact settling query. Hold every retry until that query settles.
 
 <Only when UNATTENDED_WATCH=true:>
 Unattended watch run: committed <yes, <sha> | no, <reason>>; pushed <yes, <sha> | no, <reason>>;
-  posted <n> auto-confirmed contested replies and <n> FIX replies;
+  posted <n> auto-decided and auto-confirmed replies and <n> FIX replies;
   held <n> FIX threads as fixed locally, not pushed; parked <n> items as NEEDS-INPUT
 
 <Only when UNATTENDED_WATCH is not true and any FIX reply is held:>
@@ -148,11 +148,21 @@ Convergence: converged. All <F> fixes class-complete, inverse risk absent, no ne
   Filed:            <follow-up issue URLs step 2c filed, or "none">
   Not filed:        <follow-up-proposed items with their reasons, or "none">
 
+## Decided without asking (<count>)
+  [N2] src/api/list.ts:61: fix, <recommended_reason>. <thread URL>
+  [D3] src/ui/card.tsx:18: DISMISS (R3), <reason>. <thread URL>
+
+# Render one line per `auto_decided` item with its choice, its reason, and the
+# comment's html_url, so the user can reverse one. When the choice did not
+# settle, append `not applied: <needs_input_status or gh_status>`. A fix whose
+# reply is held until push did settle. Omit the section when there are none.
+
 ## Contested replies posted without asking (<count>)
   [D2] src/auth/util.ts:12: DISMISS (R5), auto-confirm: claude_md_quote, found verbatim
 
 # Render only for items that passed Phase 4 by evidence auto-confirm, with the
-# auto-confirm record (rule, re-checked field, result). Omit the section when
+# auto-confirm record (rule, re-checked field, result). Items in
+# "Decided without asking" do not repeat here. Omit the section when
 # the user answered the question.
 
 ## GitHub reply/resolve (<count>)

@@ -136,7 +136,7 @@ Comment {
   source_type:  <actionable | nitpick | local>
   path:         <file path>
   line:         <post-image line, NULL for body-only nitpicks without clear line>
-  severity:     <critical | serious | major | moderate | minor | refactor | nitpick>
+  severity:     <critical | serious | major | moderate | minor | refactor | nitpick, or null when the comment states none; never guess one>
   body:         <full comment text>
   html_url:     <direct URL to the comment, or review body URL for nitpicks>
   can_resolve:  <true if thread_id exists>
@@ -147,5 +147,7 @@ Comment {
   ]
 }
 ```
+
+Set `severity` from the comment's own label. A severity tag wins over a type tag, so `Refactor suggestion | Major` is `major`. A `Trivial` tag is `minor`, and a body-only nitpick is `nitpick`.
 
 Set `role` from the comment author: `viewer` when it equals `viewer.login`, else `pr-author` when it equals the PR's `author.login`, else `bot` when `author.__typename == "Bot"`, else `reviewer`. When the viewer is the PR author, `viewer` wins and also states the author's position. `/fix-pr-review` replies carry `viewer`; section 1 of `references/thread-dispositions.md` counts them as the author's position only when the viewer is the PR author.

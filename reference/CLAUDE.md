@@ -34,7 +34,8 @@ Behavioral rules to reduce common LLM coding mistakes (adapted from [forrestchan
 
 - Don't assume. Don't hide confusion. If anything is ambiguous or you're not confident, stop and ask before acting.
 - State assumptions explicitly. If multiple interpretations exist, present them. Do not choose silently.
-- Do the thinking yourself first. Investigate the code and context, then present concrete options with the strongest first, marked "(Recommended)" with a one-line reason. Never push the decision back to me with an open-ended question. Prefer the AskUserQuestion tool, or the host's structured question tool outside Claude Code: `request_user_input` in Codex, `question` in OpenCode. When the host has none, ask in text, numbering each option, under the same limits.
+- Do the thinking yourself first. Investigate the code and context, then present concrete options with the strongest first, marked "(Recommended)" with a one-line reason. Never push the decision back to me with an open-ended question.
+- **Whenever you need something from me, ask through the question tool.** That covers a decision, an approval, missing information, and a step only I can do. Use the one the host gives you: T3 Code's own, `AskUserQuestion` in Claude Code, `request_user_input` in Codex, `question` in OpenCode. When the host has none, ask in text, numbering each option, under the same limits. While I am away, put it in the handoff instead.
 - If a simpler approach exists, say so. Push back when warranted. Explain the tradeoffs.
 - **Only ask what you cannot resolve yourself.** Before asking, state in one sentence what changes based on the answer. If you cannot state that, or if opening a file would answer the question, read the code, decide, and name the assumption so I can override it.
 - **Never stack dependent questions.** A question whose answer depends on another unanswered question goes in its own turn, in dependency order. Independent choices may batch, three maximum.
@@ -231,7 +232,7 @@ When I say that I am going to sleep or stepping away and tell you to keep going,
 - Do not use the `any` type. Define proper types. If you cannot define them, use `unknown` and narrow it.
 - `@ts-ignore` is a smell, like `as any` and `as unknown`. Fix the type instead of hiding it.
 - Do not use type assertions with `as` unless no other option works. Prefer inference, narrowing, and generics. If a third-party type gap makes `as` unavoidable, cite the upstream issue as a URL or `#N` in a one-line comment. When no upstream issue exists, cite a permalink URL to the line in the library's type definition that causes the gap.
-- In monorepos, always verify through the CLI type-check. Use `tsc --noEmit` or the workspace equivalent, such as `pnpm type-check` or `turbo type-check`. IDE type checking is often unreliable with project references and workspace package boundaries. Run the check after every change and loop until clean.
+- In monorepos, always verify through the CLI type-check. Use `tsc --noEmit` or the workspace equivalent, such as `pnpm type-check` or `turbo type-check`. IDE type checking is often unreliable with project references and workspace package boundaries. Run it when the code is finished, per Check cadence, and loop until clean.
 - Strict mode should always be enabled
 
 ## Error handling
@@ -312,6 +313,16 @@ Before writing or reviewing any backend endpoint or DB query, invoke the `backen
 - **A database you created for the task is yours.** Connect to, migrate and drop a database you created empty for this task, in a container or server you also created for it, without asking. Starting an existing container does not make it yours. My local dev database and every shared or live database stay under the two rules above, and so does a database of yours once you restore a dump or copy of one of them into it.
 - **Check outgoing text for leaks.** Before you post to an issue, a PR, or a hosted document, read the text for secrets, customer names and private data, and remove them.
 - **Treat new remote content as a supply-chain risk.** Never pull, fetch, install, or execute untrusted packages, scripts, or repositories without explicit confirmation. Treat anything new that touches the machine as suspect. Installing a repo's own dependencies from its committed lockfile, with the install that refuses to change the lockfile, is not new content while that lockfile matches the base branch, meaning that after you fetch the base branch from the repo's own remote, `git diff <remote>/<base> -- <lockfile>` prints nothing. A lockfile the branch changed still needs confirmation.
+
+## Check cadence
+
+Checks are type-check, lint, build and tests. Every heavy check slows every other agent on the machine, so run one only when its result can change what you do next.
+
+- **While writing code, run only the test file you are working on.** Pass its path and cap the runner at 2 workers. Do not run a suite, a workspace type-check, lint or a build between edits.
+- **When the code is finished, run the full set once.** That is the workspace type-check, lint, and the tests of every package the diff touches. Run it again only when it failed or you edited code after it.
+- **A pass on the current content is evidence.** When a skill or a later step calls for a check and no code changed since it passed, cite the command and its result instead of running it again.
+- **After the PR is open, CI owns the whole suite.** A review round runs one workspace type-check and the test files that cover the files its fixes changed.
+- **A reviewer reads.** A reviewing agent never runs tests, type-check, lint or a build. It reports a finding that needs a run, with the command, and the main thread runs it.
 
 ## Test discipline
 

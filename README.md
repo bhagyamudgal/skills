@@ -72,7 +72,7 @@ Every row below is one installable skill (`skills/<name>/SKILL.md`, which is wha
 | `simplify` | Remove unnecessary complexity from a completed diff while preserving its behavior, guards, and verified scope |
 | `parallel-review` | Build a reviewer roster, dispatch it in parallel over a local diff, and merge to one ranked list. The merge is not done while any reviewer is outstanding |
 | `review-pr` | Deep anti-slop review of a GitHub PR with critic-pass filtering, persistent multi-round state, and automatic GitHub submission; self-authored PRs receive the same assessment as a comment |
-| `fix-pr-review` | Triage and fix CodeRabbit / `review-pr` findings, then reply + resolve PR conversations |
+| `fix-pr-review` | Triage and fix CodeRabbit / `review-pr` findings, then reply + resolve PR conversations. It decides eligible Minor, Refactor and Nitpick items itself, and lists each one with its reason and thread link |
 | `fix-ci` | Fix a red check on any PR. Read the failing log first, rerun a flake at most once per run counting earlier attempts, stop when the base is red too, fix forward without force-push or a weakened check, run `done`, push behind a `preflight-mutations` card, and stop after two rounds |
 | `watch-pr` | Keep an open PR bound until CI is green, no review thread is open, and every re-reviewing bot has reviewed the head. Each wake routes threads to `fix-pr-review` and red checks to `fix-ci`, merges the base on a conflict, stops at five pushes, and never merges. After it reports, the watch stays on until the PR merges or closes |
 | `audit-ticket` | Audit a stale GitHub issue against current code, giving per-requirement verdicts with file:line evidence that is re-checked before printing, then update, sunset, or split it |
@@ -113,7 +113,7 @@ ln -s ~/.claude/skills/parallel-review/agents/{lean-code-reviewer,lean-silent-fa
 readlink ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md && cat ~/.claude/agents/{lean-code-reviewer,lean-silent-failure-hunter}.md > /dev/null
 ```
 
-The last command prints two link targets, and fails when a link or its target is missing. Check that both targets are in `~/.claude/skills/parallel-review/agents/`. The commands leave an agent file or link you already have under the same name alone. A file makes the last command fail, and a link prints its own target. Move it aside and run the commands again. Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description, the tool list and the logging rules, which now come from the reviewed project.
+The last command prints two link targets, and fails when a link or its target is missing. Check that both targets are in `~/.claude/skills/parallel-review/agents/`. The commands leave an agent file or link you already have under the same name alone. A file makes the last command fail, and a link prints its own target. Move it aside and run the commands again. Without the links, both skills fall back to the `pr-review-toolkit` agents. The agent text is adapted from that plugin under Apache-2.0, see [`LICENSE`](skills/parallel-review/agents/LICENSE). The changes are the name, the description, the tool list, the rule against running checks, and the logging rules, which now come from the reviewed project.
 
 ## Bundled tooling (not slash commands)
 
