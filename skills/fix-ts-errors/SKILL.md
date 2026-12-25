@@ -17,7 +17,7 @@ I fix the types at their source and loop the workspace check until it exits 0. I
 
 ### Step 2: Go red
 
-I run the workspace type-check, `pnpm type-check` or `turbo type-check`, or `bunx tsc --noEmit` for a plain TS project. That output is the loop ground truth. When this check already ran on the current content, I use its recorded output instead.
+I run the workspace type-check, `pnpm type-check` or `turbo type-check`, or `bunx tsc --noEmit` for a plain TS project. That output is the loop ground truth. When this check already ran on the current content, I use its recorded output instead. When that output is green, I skip Steps 3 and 4 and go to Step 5.
 
 I use IDE diagnostics, the LSP tool or `mcp__ide__getDiagnostics`, only to localize an error the check already reported. IDE diagnostics are per-file and unreliable across workspace package boundaries, so they narrow. They never decide.
 
@@ -31,7 +31,7 @@ Every error exits through a real type. I add the missing import, narrow the unio
 
 ### Step 4: Re-verify
 
-I re-run the same workspace check. Green means it exits 0.
+After the Step 3 edits I re-run the same workspace check. Green means it exits 0.
 
 A file whose squiggles cleared is not green. A type change breaks its importers, so I chase the cascade to the workspace edge before I report. When new errors appeared, I go back to Step 3.
 
